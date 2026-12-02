@@ -70,6 +70,17 @@ python3 -m unittest discover -s tests -p "test_*.py" -v
 python3 tests/run_voice_benchmark.py --live http://pocobox.local:8765 --live-limit 100
 ```
 
+### 전체 기술 파이프라인 개선 리서치 (Copilot Skill)
+
+Copilot에서 `/pipeline-research` 스킬을 실행하면 OS·인프라·오디오·음성·퀴즈·UI·배포까지 현재 구현을 조사하고, 기준선 대비 대안을 실험합니다. **동일 조건의 측정에서 명확히 개선되고 회귀 검사를 통과한 변경만 반영**하며, 기각·보류·차단된 후보와 재현 명령을 `docs/reports/pipeline-research-YYYY-MM-DD.md`에 기록합니다.
+
+```text
+/pipeline-research 스킬로 전체 기술 파이프라인을 조사하고,
+더 나은 대안을 테스트해서 명백히 좋아진 것만 반영한 뒤 리포트를 작성해줘
+```
+
+스킬 지침과 실험 기준은 [`.github/skills/pipeline-research/SKILL.md`](.github/skills/pipeline-research/SKILL.md)에 있습니다.
+
 ---
 
 ## 하드웨어 확장성 (Hardware Portability & Beyond POCO F1)
@@ -106,6 +117,7 @@ PocoBox는 기준 기기인 POCO F1 외에도 표준 리눅스(`systemd` + ALSA/
 ```text
 pocobox/
 ├── README.md
+├── .github/skills/pipeline-research/     # 전체 파이프라인 리서치·검증·개선·리포트 스킬
 ├── docs/
 │   ├── 01-linux-installation.md       # 부트로더 언락 ~ postmarketOS 설치·네트워크 구축 기록
 │   ├── 02-project-architecture.md     # LMS(TIDAL) · USB DAC 자동재생 · 하이브리드 음성명령 설계서
