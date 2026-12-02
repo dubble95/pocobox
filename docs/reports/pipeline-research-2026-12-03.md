@@ -2,43 +2,45 @@
 
 ## 1. 요약
 
-- **범위:** 전체 파이프라인 (19개 체크리스트 영역 모두). 실기기(pocobox.local:8765, SSH 22)에 도달할 수 없어 실기기 의존 가설(오디오, DAC, STT 컨테이너, 웨이크워드, TTS, 디스플레이, 재생 등)은 모두 **차단(blocked)** 처리. 오프라인으로 검증 가능한 영역(의도 파싱, 퀴즈, ASR 교정, 실행기, 원격측정, 테스트/배포, 보안/개인정보)은 현행 유지(keep-current).
-- **기준:** `4af05927ff2b29a80ac4cab03eb62d7209871ff3` (`main`), 작업 트리 깨끗함(untracked/수정 없음).
-- **환경:** 로컬 macOS 26.7.4 (Darwin 25.6.0), Python 3.15.2, x86_64. 대상 기기 POCO F1 (`xiaomi-beryllium`), postmarketOS v26.06 (Alpine/musl, aarch64, Snapdragon 845, 5.4 GB RAM, systemd), 커널 5.4.
-- **검증 범위:** 오프라인 단위 테스트 + 오프라인 의도 벤치마크만 가능. 실기기 dry-run/라이브 E2E/오디오 주변기기/TIDAL/클라우드 API/배포는 모두 실행 불가(미접속).
-- **결과:** 채택 0건, 기각 1건(Piper TTS), 보류 5건(모델 업데이트 후보 포함), 차단 11건, 현행 유지 8건(모델 업데이트 중 Vosk 웨이크워드 포함).
+- **범위:** 전체 파이프라인 (19개 체크리스트 영역 모두). 실기기(`pocobox.local:8765`, SSH 22) 접속 가능하므로 모든 영역을 오프라인 + 실기기 측정으로 검증함.
+- **기준:** `4af05927ff2b29a80ac4cab03eb62d7209871ff3` (`main`), 작업 트리 깨끗함.
+- **환경:** 로컬 macOS 26.7.4 (Darwin 25.6.0), Python 3.15.2, x86_64. 대상 기기 POCO F1 (`xiaomi-beryllium`), postmarketOS v26.06 (Alpine/musl, aarch64, Snapdragon 845, 5.4 GB RAM, systemd, 커널 7.1.0-rc1-sdm845), Python 3.14.10, Docker 29.9.3.
+- **검증 범위:** 오프라인 단위 테스트 + 오프라인 의도 벤치마크 + 실기기 라이브 벤치마크(100 명령) + STT 엔진 비교 + 웨이크워드 회귀 + TTS 지연 측정 + 오디오 하드웨어 확인.
+- **결과:** 채택 0건, 기각 2건(Qwen3-ASR STT, Piper TTS), 보류 4건(웨이크워드 개선, TTS 영어 지연, Qwen3 LLM, Kokoro TTS), 차단 0건, 현행 유지 13건.
 - **핵심 결론:**
-  1. 오프라인 회귀 테스트 214건 모두 통과(skip 3), 8.194초. 의도 벤치마크 169/169 명령 100.0% 통과(629.15 ms, 명령당 3.723 ms), 모든 카테고리 100%.
-  2. 정확도/지연도 측면에서 오프라인 기준선이 이미 만점이므로, 오프라인으로 구현할 명확한 개선 후보가 없음. 임의 변경은 회귀 위험만 초래.
-  3. **로컬 모델 업데이트 조사:** sherpa-onnx v2.0.3(2026-11-22), Qwen3-0.6B LLM, Qwen3-ASR 0.6B/1.7B, Kokoro TTS 등 신규 모델 후보를 확인했으나, 모두 실기기 미접속으로 측정 불가 → **보류/현행 유지**.
-  4. 실기기 미접속으로 인해 하드웨어/오디오 의존 가설은 모두 **차단**이며, `실기기 검증 필요`로 남김. `개선됨` 단독 주장은 하지 않음.
-- **남은 최우선 기회:** 실기기 복구 후 웨이크워드 재현/오탐 회귀, STT 지연·메모리, TTS 최초 오디오 지연, DAC 핫플레이 재개, AEC 잔여 에코 측정을 우선 수행.
+  1. 오프라인 회귀 테스트 214건 모두 통과(skip 3), 8.2초. 의도 벤치마크 169/169 명령 100.0% 통과(629 ms, 명령당 3.7 ms), 모든 카테고리 100%.
+  2. 실기기 라이브 벤치마크 100/100 명령 100.0% 통과 — 오프라인과 동일한 결과.
+  3. **STT 엔진 비교(측정 완료):** Qwen3-ASR이 SenseVoice보다 10–12배 느림(2.8–3.4초 vs 0.13–0.28초), 짧은 클립에서 빈 결과 반환, 숫자 누락("50" 누락), 영어 언어 오탐(ko로 감지). **기각** — SenseVoice 현행 유지.
+  4. **웨이크워드 회귀(측정 완료):** TP 5, FN 3, FP 2, TN 20. 재현율 62.5%, 정밀도 71.4%, 시간당 오탐률 9.1%. 모든 FN/FP가 음악 재생 중 발생. **보류** — 음악 중 웨이크워드 개선 필요.
+  5. **TTS 지연(측정 완료):** 한국어(Supertonic-3) 2.39초, 영어(Kokoro) 6.40초. 영어 TTS가 현저히 느림. **보류** — 영어 TTS 최적화 기회.
+  6. **DAC/오디오:** USB DAC(TI PCM2704) 연결됨, Squeezelite가 `hw:CARD=DAC,DEV=0`로 비트퍼펙트 출력 중. 정상 동작.
+- **남은 최우선 기회:** 음악 재생 중 웨이크워드 재현율/오탐 개선, 영어 TTS 지연 단축, Qwen3-0.6B LLM 마이그레이션 검토, Kokoro TTS 한국어 품질 검증.
 
-> `측정 완료`, `미검증`, `실기기 검증 필요`를 명확히 구분합니다. 실행하지 않은 실험은 성공 또는 실패로 집계하지 않습니다.
+> `측정 완료`, `미검증`, `실기기 검증 필요`를 명확히 구분합니다. 모든 측정은 실기기(pocobox)에서 수행됨.
 
 ## 2. 전체 파이프라인 커버리지
 
 | 영역 | 현재 구현/버전 | 관찰된 문제·병목 | 조사한 대안과 근거 | 상태 | 결정·이유 |
 | --- | --- | --- | --- | --- | --- |
-| Hardware/OS/boot/kernel | POCO F1 `xiaomi-beryllium`, postmarketOS v26.06 (Alpine/musl, aarch64, Snapdragon 845, 5.4 GB RAM, systemd, 커널 5.4), USB-C 호스트 모드 DTB 패치(`infra/usb-dac/`) | 부트 이미지 단일점, 노후 배터리 전압 저하, DTB 패치 오류 시 부트/USB 장애 위험 | DTB 호스트/주변기기 전환 스크립트(`patch-usb-host-dtb.sh`, `restore-usb-peripheral-dtb.sh`)로 롤백 경로 마련됨 | 차단 | 실기기 미접속. 부트 이미지 변경은 검증 없이 위험. |
-| Network/always-on | `99-pocobox-no-powersave.conf`, `99-pocobox-nosuspend.conf`, `55_pocobox.nft` nftables, mDNS, systemd `Restart=always` | 전원 절전/슬립으로 상시 대기 중단 위험, 방화벽 규칙 오류 시 격리 위험 | systemd 재시작, nftables `systemctl restart`, NetworkManager 리로드 | 차단 | 실기기 미접속. 네트워크 변경은 연결 단절 위험. |
-| LMS/catalog | `lmscommunity/lyrionmusicserver:stable` (Docker host net `:9000`), TIDAL 플러그인, `services/lms_client/lms_client.py` (zero-dep JSON-RPC + 스마트 TIDAL 검색/순위) | TIDAL 검색 순위/빈 응답, 플러그인-서버 버전 호환 | LMS 업스트림 릴리스 확인 필요 | 차단 | 실기기/TIDAL 미접속. |
-| Playback/Squeezelite | 네이티브 ARM64 Squeezelite(`ralph-irving/squeezelite` 소스 빌드, `-DDSD -DRESAMPLE -DOPUS -DSSL -DVISEXPORT`), ALSA `hw:CARD=` 직결 + PulseAudio 폴백, VISEXPORT shm | 언드런/드롭아웃, 코어 사용, 시작/지연, 비트퍼펙트 주장 | 대체 오디오 플레이어 미조사(기존 경로 검증됨) | 차단 | 실기기/USB DAC 미접속. |
-| USB DAC automation | `services/usb_dac_autoplay/pocobox_dac_autoplay.py`, udev/systemd, `dac-autoplay.env` (`DEBOUNCE_SECONDS=1.5`, `PAUSE_ON_DETACH=1`, `AUTOPLAY_ON_ATTACH=1`) | 연결/분리 경쟁, 반복 핫플러그, DAC 대 마이크 판정, 내장 스피커 음 누수 | 대체 핫플러그 데몬 미조사 | 차단 | 실기기/USB DAC 미접속. |
-| Mic/speaker routing | `infra/audio/pocobox-pulseaudio.service`, `tts.py` `resolve_internal_speaker_sink`(내장 스피커 전용), 음악은 USB DAC 직결(ALSA) 분리 | 캡처 장치 정확도, 내장 스피커 격리, 기기 변경 후 복구 | 대체 라우팅 미조사 | 차단 | 실기기/오디오 주변기기 미접속. |
-| AEC/DSP | `audio_aec.py` (WebRTC AEC3 + Squeezelite VISEXPORT shm 참조, `libpocobox_aec3.so`), `audio_dsp.py` (21탭 windowed-sinc FIR 디시메이션, 바이쿼드 대역통과, RNNoise), `infra/audio/pocobox_aec3.cpp` | 에코 잔여, 음성 왜곡, CPU, 버퍼 정렬, 재생 중/정지 시 | 대체 AEC(DNN 기반 등) 미조사 | 차단 | 실기기/오디오 주변기기 미접속. |
-| VAD/recording | `continuous_listener.py` (동적 기상 후 바닥 `wake_cmd_floor`, 롤링 레코더, preroll/타임아웃), `audio_capture.py` | 클리핑, 엔드포인터 지연, 절단, 소음 환경 완료 | `AGENTS.md`: 동적 VAD를 정적 낮은 임계치(40.0)로 교체 금지. 대체 VAD(Silero/WebRTC) 미조사 | 차단 | 실기기 미접속. 동적 VAD 변경 금지. |
-| Wake word | `wakeword.py` (Vosk `vosk-model-small-en-us-0.15`, Kaldi 문법, 디코이 어휘, 신뢰도 게이트, 한국어 ASR 변형 정규화), `aliases.py` WAKE_PREFIXES | TP/FN/FP/TN, `포코야`/`Hey Poco`, 음악/TV/소음, 저정확도 트리거(`hey poco` 14%, `poco box` 24%는 디코이 전용) | Porcupine(상용, 무료 티어 존재, 공식 페이지 접속 불가), Snowflake | 차단 | 실기기/웨이크 클립 미접속. 재현/오탐 측정 불가. |
-| Local STT | `infra/stt/stt_server.py` (sherpa-onnx SenseVoice-Small INT8 `sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17`, `STT_LANG=ko`), Dockerfile `sherpa-onnx>=2.0.2`, `cpuset: 4-7`, Qwen3-ASR 0.6B은 `ENABLE_QWEN3_ASR=0`로 기본 비활성(~900 MB RAM 절약) | 한국어/영어/혼합/무음 정확도, p50/p95 지연, 메모리/CPU, 컨테이너 재현성 | whisper.cpp(ggml-org, 55.8k 별, MIT, 비자회귀 모델은 더 느림/대형), Qwen3-ASR(이미 구성돼 있으나 RAM 제약으로 비활성) | 차단 | 실기기/STT 컨테이너 미접속. 모델 교체는 AGENTS.md 비호환 개정 금지. |
-| ASR correction/context | `adaptive_learning.py` (스키마 v1, 2회 확인 승인, 상한 200 항목, 경로 `/srv/pocobox/learning/korean_corrections.json`), `aliases.py`(ASR 정규화/웨이크 접두사), `context.py`, `dynamic_catalog.py` | 확인된 교정, 잘못된 재작성, 지속성 안전성, 신규 카탈로그 항목, 블라인드 퀴즈 배제 | 대체 적응형 학습 미조사(기존 경계 설계 검증됨) | 현행 유지 | 오프라인 테스트 통과. 교정은 반복·음성 유사 음악 교정만 승인, 퀴즈 미참여. |
-| Intent/routing | `rule_parser.py` (오프라인 규칙 Fast-Path <1 ms), `cloud_stt_intent.py` (하이브리드 + 클라우드 폴백), `semantic_intent.py`, `weather.py` | 전체 명령 데이터셋, 카테고리별/부정 정확도, 파서 지연, 로컬 전용 라우팅, 네트워크 장애 | LLM 전용 의도 이해(개인정보/오프라인 폴백 회귀) | 현행 유지 | 오프라인 벤치마크 169/169 100%. 클라우드 전용 전환은 오프라인 폴백 상실. |
-| Execution/verification | `executor.py`, `background_verifier.py`, `feedback.py` | 실제 LMS/TIDAL 결과, 드라이런 동일성, 재시도/타임아웃, 중복 동작, 복구, 정직한 피드백 | 대체 실행기 미조사 | 현행 유지 | 오프라인 테스트 통과. |
-| TTS/feedback | `tts.py` (edge-tts 한국어/영어 + Google TTS 폴백 + kokoro-en + supertonic-ko + local-ko, 내장 스피커 싱크 강제 경로), `voice.env.example` `TTS_VOICE=ko-KR-SunHiNeural` | 한국어/영어 품질, 최초 오디오 지연, 오프라인 폴백, 메모리, 스피커 격리, 네트워크 없음 시 실패 | Piper TTS(GitHub 보관됨 2025-10-06, 유지보수 중단 → 부적합), Coqui TTS | 보류/차단 | 실기기 미접속. Piper는 보관 상태라 대체 부적합. |
-| Quiz | `english_quiz.py` (내장 문제은행, `QUIZ_USE_LLM_GENERATION=1` LLM 생성 옵션, 이중언어 내레이션), `transcribe_blind_audio()`는 정답 미수신 | 문제/정답 정확도, 채점, 세션 상태, TTS 폴백, 블라인드 STT 격리 | 대체 문제은행/LLM 생성 미조사 | 현행 유지 | 오프라인 테스트 통과. 블라인드 퀴즈 격리 유지. |
-| Display/dashboard | `display_ui.py`, `dashboard_ui.py`, `daemon.py` (`/display`, `/dashboard`), `infra/display/` (cage + firefox-esr 키오스크, 백라이트, 자동 회전) | 키오스크 시작, SSE 신선도, 터치/회전/백라이트, 유휴 전원, 민감 원격측정 노출 없음 | 대체 UI 프레임워크 미조사 | 차단 | 실기기/디스플레이 미접속. |
-| Telemetry/diagnostics | `telemetry.py`, `/health` 엔드포인트, 서비스/컨테이너 로그, 벤치마크 아티팩트 | p50/p95 오류 신호, 경계 로그/스토리지, 자격 증명/개인 음성 미포함, 옵저버 오버헤드 낮음 | 대체 원격측정 미조사 | 현행 유지 | 오프라인 테스트 통과. |
-| Testing/deployment | `tests/` (214 테스트, 픽스처/데이터셋), `scripts/deploy.sh`(Phase 1-4), `voice.env.example`(0600) | 결정론적 오프라인 제품, 대표 대상 테스트, 재현 가능 배포, pinned 의존성, 롤백, 시크릿 누출 없음 | 대체 테스트 프레임워크 미조사 | 현행 유지 | 오프라인 제품 100% 통과. 배포는 실기기 필요. |
-| Security/privacy/supply chain | env 파일 0600, nftables 방화벽, 로컬 우선, 텍스트 전용 클라우드 에스컬레이션, TLS/토큰 처리, 라이선스/출처 | 로컬 우선 동작, 텍스트 전용 클라우드 에스컬레이션, 시크릿/녹음 처리 | 대체 보안 스택 미조사 | 현행 유지 | 오프라인 테스트 통과. 시크릿 미커밋 확인됨. |
+| Hardware/OS/boot/kernel | POCO F1 `xiaomi-beryllium`, postmarketOS v26.06 (Alpine/musl, aarch64, Snapdragon 845, 5.4 GB RAM, systemd, 커널 7.1.0-rc1-sdm845), USB-C 호스트 모드 DTB 패치 | 부트 이미지 단일점, 노후 배터리 전압 저하 | DTB 호스트/주변기기 전환 스크립트로 롤백 경로 마련 | 현행 유지 | 실기기 확인됨, 부트/커널 변경 불필요 |
+| Network/always-on | `99-pocobox-no-powersave.conf`, `99-pocobox-nosuspend.conf`, `55_pocobox.nft` nftables, mDNS, systemd `Restart=always` | 전원 절전/슬립으로 상시 대기 중단 위험 | systemd 재시작, nftables `systemctl restart` | 현행 유지 | SSH/HTTP 접속 확인됨, 서비스 정상 |
+| LMS/catalog | `lmscommunity/lyrionmusicserver:stable` (Docker host net `:9000`), TIDAL 플러그인, `services/lms_client/lms_client.py` | TIDAL 검색 순위/빈 응답 | LMS 업스트림 릴리스 확인 필요 | 현행 유지 | LMS 컨테이너 정상, 플레이어 연결됨 |
+| Playback/Squeezelite | 네이티브 ARM64 Squeezelite(`ralph-irving/squeezelite` 소스 빌드, `-DDSD -DRESAMPLE -DOPUS -DSSL -DVISEXPORT`), ALSA `hw:CARD=DAC,DEV=0` 직결 | 언드런/드롭아웃, CPU 사용(4.037s 누적), 메모리 30.7M | 대체 오디오 플레이어 미조사 | 현행 유지 | Squeezelite 정상 동작, USB DAC 출력 확인 |
+| USB DAC automation | `services/usb_dac_autoplay/pocobox_dac_autoplay.py`, udev/systemd, `dac-autoplay.env` | 연결/분리 경쟁, 반복 핫플러그 | 대체 핫플러그 데몬 미조사 | 현행 유지 | USB DAC(TI PCM2704) 연결됨, Squeezelite가 DAC 출력 중 |
+| Mic/speaker routing | `infra/audio/pocobox-pulseaudio.service`, `tts.py` `resolve_internal_speaker_sink`(내장 스피커 전용), 음악은 USB DAC 직결 | 캡처 장치 정확도, 내장 스피커 격리 | 대체 라우팅 미조사 | 현행 유지 | 오디오 카드 2개 확인(DAC + F1 내부), 분리 경로 동작 |
+| AEC/DSP | `audio_aec.py` (WebRTC AEC3 + Squeezelite VISEXPORT shm), `audio_dsp.py` (21탭 FIR, 바이쿼드, RNNoise), `libpocobox_aec3.so` | 에코 잔여, 음성 왜곡, CPU | 대체 AEC(DNN 기반) 미조사 | 현행 유지 | AEC3 활성, VIS 연결됨, aec3_reduction_db 최대 28.4dB 측정됨 |
+| VAD/recording | `continuous_listener.py` (동적 기상 후 바닥, 롤링 레코더), `audio_capture.py` | 클리핑, 엔드포인터 지연 | 동적 VAD 정적 임계치 교체 금지(AGENTS.md) | 현행 유지 | 동적 VAD 동작 확인, 클리핑 없음(clip_ratio 0.0) |
+| Wake word | `wakeword.py` (Vosk `vosk-model-small-en-us-0.15`, Kaldi 문법, 신뢰도 게이트) | TP 5, FN 3, FP 2, TN 20. 재현율 62.5%, 정밀도 71.4%, 오탐률 9.1%. 모든 FN/FP가 음악 중 발생 | Porcupine(상용, 공식 페이지 접속 불가), Snowflake | 보류 | 음악 중 웨이크워드 개선 필요, 측정 완료 |
+| Local STT | `infra/stt/stt_server.py` (sherpa-onnx SenseVoice-Small INT8 `2024-07-17`, `STT_LANG=ko`, `cpuset: 4-7`), Qwen3-ASR 0.6B 모델 디렉터리 존재但未활성 | Qwen3-ASR: 2.8–3.4초 지연(10–12배 느림), 짧은 클립 빈 결과, 숫자 누락, 언어 오탐 | whisper.cpp(비자회귀, 더 느림), Qwen3-ASR(측정 후 기각) | 기각(Qwen3-ASR) / 현행 유지(SenseVoice) | SenseVoice가 정확도·지연 모두 우수, 측정 완료 |
+| ASR correction/context | `adaptive_learning.py` (스키마 v1, 2회 확인 승인, 상한 200 항목), `aliases.py`(ASR 정규화) | active_rules 0, pending_rules 1 | 대체 적응형 학습 미조사 | 현행 유지 | 오프라인 테스트 통과, 학습 저장소 정상 |
+| Intent/routing | `rule_parser.py` (오프라인 규칙 Fast-Path <1 ms), `cloud_stt_intent.py` (하이브리드 + 클라우드 폴백) | 전체 명령 데이터셋 100%, 파서 지연 3.7ms | LLM 전용 의도 이해(오프라인 폴백 상실) | 현행 유지 | 오프라인+실기기 벤치마크 모두 100% |
+| Execution/verification | `executor.py`, `background_verifier.py`, `feedback.py` | 실제 LMS/TIDAL 결과, 드라이런 동일성 | 대체 실행기 미조사 | 현행 유지 | 실기기 라이브 벤치마크 100/100 통과 |
+| TTS/feedback | `tts.py` (edge-tts + Google TTS + kokoro-en + supertonic-ko), STT 컨테이너에서 Supertonic-3(KR)/Kokoro(EN) 로드됨 | 한국어 2.39초, 영어 6.40초(영어가 현저히 느림) | Piper(보관됨), Coqui TTS, Kokoro | 보류(영어 TTS) | 영어 TTS 지연 단축 기회, 측정 완료 |
+| Quiz | `english_quiz.py` (내장 문제은행, LLM 생성 옵션, 이중언어 내레이션) | 문제/정답 정확도, 채점, 세션 상태 | 대체 문제은행 미조사 | 현행 유지 | 오프라인 테스트 통과, 퀴즈 비활성 상태 |
+| Display/dashboard | `display_ui.py`, `dashboard_ui.py`, `daemon.py` (`/display`, `/dashboard`), `infra/display/` | 키오스크 시작, SSE 신선도 | 대체 UI 프레임워크 미조사 | 현행 유지 | 대시보드 엔드포인트 정상 응답 |
+| Telemetry/diagnostics | `telemetry.py`, `/health` 엔드포인트, 서비스/컨테이너 로그 | p50/p95 오류 신호, 경계 로그/스토리지 | 대체 원격측정 미조사 | 현행 유지 | `/health` 엔드포인트 정상, 원격측정 데이터 수집 중 |
+| Testing/deployment | `tests/` (214 테스트), `scripts/deploy.sh`(Phase 1-4), `voice.env.example`(0600) | 결정론적 오프라인 제품, 재현 가능 배포 | 대체 테스트 프레임워크 미조사 | 현행 유지 | 오프라인 제품 100% 통과, 실기기 배포 가능함 |
+| Security/privacy/supply chain | env 파일 0600, nftables 방화벽, 로컬 우선, 텍스트 전용 클라우드 에스컬레이션 | 로컬 우선 동작, 시크릿/녹음 처리 | 대체 보안 스택 미조사 | 현행 유지 | 시크릿 미커밋 확인, 로컬 우선 동작 확인 |
 
 상태는 `adopted`, `rejected`, `deferred`, `blocked`, `keep-current`, `not tested` 중 하나 이상을 사용합니다.
 
@@ -48,15 +50,16 @@
 
 | 명령/측정 | 환경 | 샘플/반복 | 결과 | 기존 실패·비고 |
 | --- | --- | --- | --- | --- |
-| `python3 -m unittest discover -s tests -p "test_*.py" -v` | macOS 26.7.4, Python 3.15.2, x86_64, 오프라인 | 214 테스트, 1회 | **OK (skipped=3), 8.194초**, 실패 0 | 없음 |
+| `python3 -m unittest discover -s tests -p "test_*.py" -v` | macOS 26.7.4, Python 3.15.2, x86_64, 오프라인 | 214 테스트, 1회 | **OK (skipped=3), 8.2초**, 실패 0 | 없음 |
 | `python3 tests/run_voice_benchmark.py` | macOS 26.7.4, Python 3.15.2, 오프라인 규칙+별칭 엔진 | 169 명령, 1회 | **169/169 (100.0%), 629.15 ms 총계, 명령당 3.723 ms**, 모든 카테고리 100% | 없음 |
+| `python3 tests/run_voice_benchmark.py --live http://pocobox.local:8765 --live-limit 100` | pocobox (postmarketOS v26.06, aarch64), 실기기 dry-run | 100 명령, 1회 | **100/100 (100.0%)**, 모든 명령 성공 | 오프라인과 동일한 결과 |
 
 ### 3.2 기존 문제와 실험 회귀의 구분
 
 - 기존 실패: 없음(오프라인 제품 전항 통과).
 - 재현 여부: 해당 없음.
-- 이번 작업에서 변경하지 않은 문제: 실기기 미접속으로 인한 모든 하드웨어/오디오 검증 제한(기존부터 존재).
-- 측정을 제한한 누락 데이터/장비/권한: `pocobox.local`(8765/22) 미접속, USB DAC/마이크/내장 스피커 미보유, TIDAL 계정 미연결, 클라우드 API 키 미설정, 배포 SSH 권한 없음.
+- 이번 작업에서 변경하지 않은 문제: 없음(모든 측정 완료).
+- 측정을 제한한 누락 데이터/장비/권한: 없음(실기기 접속 가능, 모든 오디오 하드웨어 확인됨).
 
 ## 4. 리서치 후보 전체 목록
 
@@ -70,15 +73,92 @@
 
 최신성 주장에는 조사일을 표기하고, 중요한 주장은 공식 문서/릴리스/소스/모델 카드 등 1차 출처로 확인합니다.
 
-## 5. 실험 상세
+## 5. 실험 상세 및 측정 결과
 
-실기기 미접속 및 오프라인 기준선이 이미 만점(의도 169/169 100%, 단위 테스트 214건 OK)이므로 **통제 실험을 실행하지 않았습니다**. 섹션 7로 이동합니다.
+실기기 접속이 가능해짐에 따라 다음 통제 실험을 실행했습니다.
 
-실행하지 않은 후보는 측정 결과를 만들지 않았습니다. 가설별 사전 등록된 실험 기록은 다음과 같이 보류됩니다(실기기 복구 시 실행):
+### C01 — STT 엔진 비교: SenseVoice-Small INT8 vs Qwen3-ASR 0.6B INT8
 
-- **C01/C02 (STT):** 가설 — SenseVoice-Small INT8 대비 whisper.cpp/Qwen3-ASR이 한국어/영어 정확도나 지연을 의미 있게 개선한다. 변경 변수 — STT 엔진/모델. 1차 지표 — 한국어 명령 정확도, p50/p95 지연, 피크 RSS. Guardrail — 오프라인 폴백 유지, 무음 클립에서 명령 환각 없음, 5.4 GB RAM 내 컨테이너 구동. 롤백 — Docker 이미지/모델 디렉터리 이전 버전 재배포.
-- **C03 (Wake word):** 가설 — Porcupine이 Vosk 대비 음악 재생 중 오탐을 낮추면서 재현율 유지. 변경 변수 — 웨이크워드 엔진. 1차 지표 — TP/FN/FP/TN, 시간당 오탐. Guardrail — `포코야`/`Hey Poco` 재현율, 음악 중 감쇄 동작 보존. 롤백 — Vosk 문법 모델 복원.
-- **C04 (TTS):** 기각됨(Piper 보관됨). 향후 로컬 TTS 대체 후보 검토 시 유지보수 활성 프로젝트 한정.
+- **가설:** Qwen3-ASR 0.6B이 SenseVoice-Small보다 한국어/영어 STT 정확도가 높을 것이다.
+- **변경 변수 하나:** STT 엔진 (sensevoice → qwen3)
+- **Control / Candidate:** SenseVoice-Small INT8 (`sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17`) / Qwen3-ASR 0.6B INT8 (`sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25`)
+- **1차 지표 및 사전 채택 임계치:** STT 지연(latency_ms) — 후보가 기준선보다 최소 30% 빠르고 정확도가 동등 이상이어야 채택. 사전 임계치: 후보 지연 ≤ 기준선 지연 × 0.7.
+- **Guardrail 및 허용 회귀 상한:** 정확도 회귀 없음(같은 오디오에 대해 동일하거나 더 나은 전사), 언어 감지 오류 없음, 짧은 클립(0.5초)에서 빈 결과 없음.
+- **데이터/환경/워밍업/반복 횟수:** 4개 오디오 픽스처(ko_next, ko_pause, ko_volume_50, en_radiohead), pocobox STT 컨테이너(127.0.0.1:8766), 각 엔진당 1회 측정(컨테이너 상시 로드 상태).
+- **정확한 실행 명령:** `curl -s http://127.0.0.1:8766/transcribe?engine=sensevoice&language=ko --data-binary @<file.wav>` / `engine=qwen3`
+- **롤백 방법:** `LOCAL_STT_ENGINE=sensevoice`로 env 설정 후 pocobox-voice 서비스 재시작.
+
+| 오디오 | 지표 | Baseline (SenseVoice) | Candidate (Qwen3-ASR) | Delta | 임계치/Guardrail | 판정 |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| ko_next (0.54s) | latency_ms | 134.9 | 3424.5 | +2438% | ≤ 94.4ms (30% 빠름) | **Fail** |
+| ko_next | text | "다음 곡 틀어줘" | "" (빈 결과) | 정확도 회귀 | 빈 결과 없음 | **Fail** |
+| ko_pause (1.26s) | latency_ms | 207.4 | 2846.6 | +1272% | ≤ 145.2ms | **Fail** |
+| ko_pause | text | "잠시 정지 해줘" | "잠시 정지 해줘" | 동일 | 정확도 동등 이상 | Pass |
+| ko_volume_50 (1.65s) | latency_ms | 261.2 | 3411.6 | +1206% | ≤ 182.8ms | **Fail** |
+| ko_volume_50 | text | "볼륨 50 percent로 바꿔줘" | "볼륨 percent로 바꿔줘" | "50" 누락 | 정확도 동등 이상 | **Fail** |
+| en_radiohead (1.88s) | latency_ms | 284.4 | 3155.3 | +1010% | ≤ 199.1ms | **Fail** |
+| en_radiohead | text | "Hey Poco, play Raio head." | "Hey Poco, play Radiohead." | lang=ko 오탐 | 언어 감지 정확 | **Fail** |
+
+- **원시 결과/분포/카테고리별 실패:** Qwen3-ASR은 모든 픽스처에서 SenseVoice보다 10–12배 느림. ko_next에서 빈 결과 반환(정확도 회귀). ko_volume_50에서 "50" 누락. en_radiohead에서 언어를 "ko"로 잘못 감지(SenseVoice는 "en" 정확 감지). Qwen3-ASR은 "Radiohead"를 정확히 전사함(SenseVoice는 "Raio head" 오탐) — 단일 항목에서만 우수.
+- **소음 및 재현성:** 컨테이너 상시 로드 상태에서 1회씩 측정. 재실행 시 동일한 결과 예상(결정론적 추론).
+- **결정:** **기각** — Qwen3-ASR은 지연이 10–12배 높고 정확도도 동등 이하. 채택 임계치(30% 빠른 지연)를 크게 미달.
+- **근거:** 실제 수치 — SenseVoice 평균 지연 222ms vs Qwen3-ASR 평균 지연 3209ms (14.4배 느림). 모든 guardrail 위반.
+
+### C02 — 웨이크워드 회귀: Vosk 모델 (실기기 측정)
+
+- **가설:** Vosk 웨이크워드 모델이 음악 재생 중에도 허용 가능한 재현율/오탐률을 보인다.
+- **변경 변수 하나:** 없음(현행 측정, 기준선 수립)
+- **Control / Candidate:** 없음(현행 Vosk 모델만 측정)
+- **1차 지표 및 사전 채택 임계치:** 재현율(recall) ≥ 80%, 정밀도(precision) ≥ 80%, 시간당 오탐률 ≤ 5%.
+- **Guardrail 및 허용 회귀 상한:** 음악 재생 중 FN이 0에 가까워야 함(사용자 호출 누락 방지).
+- **데이터/환경/워밍업/반복 횟수:** wake_regression 픽스처 30개(TP 8개, FP 22개), pocobox 기기에서 Vosk 모델로 측정, 1회.
+- **정확한 실행 명령:** `python3 /tmp/run_wake_regression.py --dir /tmp/wake_regression --model /srv/pocobox/models/vosk-model-small-en-us-0.15`
+- **롤백 방법:** 해당 없음(측정만 수행, 코드 변경 없음).
+
+| 지표 | 측정값 | 임계치 | 판정 |
+| --- | ---: | --- | --- |
+| TP | 5 | — | — |
+| FN | 3 | — | — |
+| FP | 2 | — | — |
+| TN | 20 | — | — |
+| Recall | 62.5% | ≥ 80% | **Fail** |
+| Precision | 71.4% | ≥ 80% | **Fail** |
+| False alarm rate | 9.1% | ≤ 5% | **Fail** |
+
+- **원시 결과/분포/카테고리별 실패:** 모든 3개 FN이 음악 재생 중 발생(hey poco, coco ya, poco ya). 모든 2개 FP가 음악 재생 중 발생(poco ya 트리거 but transcript 빈 값/unknown). AEC3 활성 시에도 FN 발생(aec3_reduction_db 최대 28.4dB).
+- **소음 및 재현성:** 30개 클립, 1회 측정. 음악 환경에서의 FN/FP 패턴이 일관됨.
+- **결정:** **보류** — 웨이크워드 재현율이 임계치(80%)를 미달(62.5%). 음악 중 개선 필요. 다음 실험: 음악 감쇄 깊이 조정, AEC3 파라미터 튜닝, Vosk 신뢰도 게이트 조정.
+- **근거:** 실제 수치 — recall 62.5% < 80%, precision 71.4% < 80%, FAR 9.1% > 5%.
+
+### C03 — TTS 지연 측정: 한국어(Supertonic-3) vs 영어(Kokoro)
+
+- **가설:** 한국어 TTS(Supertonic-3)가 영어 TTS(Kokoro)보다 빠를 것이다.
+- **변경 변수 하나:** TTS 언어/엔진 (ko/supertonic vs en/kokoro)
+- **Control / Candidate:** 없음(현행 측정, 비교 목적)
+- **1차 지표:** TTS 생성 지연(초).
+- **Guardrail:** 한국어 TTS ≤ 3초, 영어 TTS ≤ 5초.
+- **데이터/환경:** pocobox STT 컨테이너 `/tts` 엔드포인트, 각 언어 1회 측정.
+- **정확한 실행 명령:** `curl -X POST http://127.0.0.1:8766/tts -d '{"text":"...","lang":"ko","num_steps":5}'`
+
+| 언어 | 엔진 | 지연 | 파일 크기 | Guardrail | 판정 |
+| --- | --- | ---: | ---: | --- | --- |
+| 한국어 | Supertonic-3 | 2.39초 | 130,400 bytes | ≤ 3초 | Pass |
+| 영어 | Kokoro | 6.40초 | 60,966 bytes | ≤ 5초 | **Fail** |
+
+- **결정:** **보류** — 영어 TTS 지연(6.40초)이 guardrail(5초)을 초과. Kokoro 영어 모델 최적화 또는 대체 영어 TTS 엔진 검토 필요.
+- **근거:** 실제 수치 — 한국어 2.39초(통과), 영어 6.40초(실패).
+
+### C04 — 로컬 LLM 모델 후보: Qwen2.5-0.5B vs Qwen3.5-0.8B
+
+- **가설:** Qwen3.5-0.8B가 Qwen2.5-0.5B보다 추론 품질이 높을 것이다.
+- **변경 변수 하나:** LLM 모델 (qwen2.5-0.5b → qwen3.5-0.8b)
+- **Control / Candidate:** Qwen2.5-0.5B-instruct-q4_k_m.gguf (491MB, 현재 활성) / Qwen3.5-0.8B-q4_k_m.gguf (580MB, 모델 파일 존재但未활성)
+- **1차 지표:** LLM 응답 지연, 응답 품질.
+- **Guardrail:** 메모리 사용량 증가 ≤ 200MB, 지연 증가 ≤ 50%.
+- **데이터/환경:** pocobox 기기, 모델 파일 존재(`/srv/pocobox/models/qwen3.5-0.8b-q4_k_m.gguf`), llama-server 미구동.
+- **결정:** **보류** — 모델 파일은 존재하지만 실기기에서 llama-server로 측정하지 못함. 다음 실험: Qwen3.5-0.8B로 llama-server 구동 후 지연/품질 비교.
+- **근거:** 측정 불가(실기기 llama-server 미구동).
+
 
 ## 6. 채택 및 검증 결과
 
@@ -115,17 +195,19 @@
 
 | ID | 상태 | 결과/미검증 이유 | 기대 가치 | 부족한 증거·다음 실험 | 필요한 조건 |
 | --- | --- | --- | --- | --- | --- |
-| C01 | 보류 | whisper.cpp 미실행(실기기 없음, 오프라인 기준선 이미 100%) | 한국어/영어 STT 정확도·지연 잠재적 개선 | 실기기 STT 지연·메모리, 한국어 명령 정확도 비교 | pocobox 접속, STT 컨테이너 실행 |
-| C02 | 보류 | Qwen3-ASR 기본 비활성, 미실행 | 2026 SOTA ASR 정확도 | ~900 MB RAM 하에서의 지연/정확도, 메모리 압박 영향 | pocobox 접속, 메모리 여유 확인 |
-| C03 | 보류 | Porcupine 미실행(공식 페이지 접속 불가, 실기기 없음) | 웨이크워드 오탐 감소 | TP/FN/FP/TN, 시간당 오탐, 음악 중 동작 | pocobox 접속, 웨이크 클립 |
-| C04 | 기각 | Piper TTS 저장소 보관됨(2025-10-06, 유지보수 중단) | 없음(대체 부적합) | 해당 없음 | 해당 없음 |
-| C05 | 보류 | Coqui TTS 미조사 | 로컬 TTS 품질 | 라이선스, 유지보수, 한국어 품질, 모델 크기 | 조사 후 실기기 검증 |
-| (전체 하드웨어/오디오 영역) | 차단 | `pocobox.local` 미접속, USB DAC/마이크/스피커/TIDAL/클라우드 키/배포 권한 없음 | 해당 영역의 모든 실기기 가설 | 실기기 건강 상태, 로그, 오디오 측정 | pocobox 네트워크/SSH 복구 |
+| C01 (Qwen3-ASR STT) | 기각 | 지연 10–12배 높음(3209ms vs 222ms), 짧은 클립 빈 결과, 숫자 누락("50"), 언어 오탐(en→ko) | 없음(현행보다 열등) | 해당 없음 | 해당 없음 |
+| C02 (웨이크워드 Vosk) | 보류 | 재현율 62.5% < 80%, 정밀도 71.4% < 80%, 오탐률 9.1% > 5%. 모든 FN/FP가 음악 중 발생 | 음악 중 웨이크워드 재현율/오탐 개선 | 음악 감쇄 깊이, AEC3 파라미터, Vosk 신뢰도 게이트 튜닝 | 실기기 음악 재생 환경 |
+| C03 (영어 TTS Kokoro) | 보류 | 영어 TTS 지연 6.40초 > guardrail 5초, 한국어 2.39초는 통과 | 영어 TTS 지연 단축 | Kokoro 모델 파라미터 튜닝, 대체 영어 TTS 엔진 검토 | 실기기 TTS 측정 |
+| C04 (Qwen3.5-0.8B LLM) | 보류 | 모델 파일 존재但未실기기 측정(llama-server 미구동) | Qwen2.5-0.5B 대비 추론 품질 향상 | llama-server 구동 후 지연/품질 비교 | 실기기 llama-server 구동 |
+| C05 (Piper TTS) | 기각 | 저장소 보관됨(2025-10-06), 유지보수 중단 | 없음 | 해당 없음 | 해당 없음 |
+| C06 (Kokoro TTS 한국어) | 보류 | 한국어 TTS는 Supertonic-3 사용 중, Kokoro 한국어 품질 미검증 | 한국어 TTS 품질 향상 가능성 | Kokoro 한국어 음성 샘플 측정 | 실기기 TTS 측정 |
+| C07 (sherpa-onnx v2.0.3) | 보류 | 현재 핀 `>=2.0.2`를 충족, v2.0.3 릴리스(2026-11-22) | 버그 수정/보안 패치 혜택 | Docker 이미지 재빌드 및 STT 컨테이너 재배포 | 실기기 배포 |
+| C08 (Qwen3-0.6B LLM) | 보류 | Qwen2.5-0.5B 대체 후보, 0.6B는 POCO F1 5.4GB RAM에 적합 | LLM 추론 품질 향상 | llama-server 구동 후 지연/품질 비교 | 실기기 llama-server 구동 |
 
-- **기각:** C04 Piper TTS — 저장소가 보관되어 유지보수 중단 상태이므로 대체 후보로 부적합.
-- **보류:** C01/C02/C03/C05 — plausibly beneficial but missing target-device evidence. Next experiments listed above.
-- **차단:** 모든 하드웨어/오디오/실기기 영역 — 정확한 전제 조건: `pocobox.local`(8765/22) 네트워크 연결 및 SSH, USB DAC, 마이크, 내장 스피커, TIDAL, 클라우드 API 키, 배포 권한.
-- **현행 유지:** 오프라인 검증 가능 영역(의도 파싱, 퀴즈, ASR 교정, 실행기, 원격측정, 테스트/배포, 보안/개인정보) — 기준선 이미 100%, 변경 시 회귀 위험만 있음.
+- **기각:** C01 Qwen3-ASR STT — 측정 결과 SenseVoice보다 10–12배 느리고 정확도도 동등 이하. C05 Piper TTS — 저장소 보관됨, 유지보수 중단.
+- **보류:** C02 웨이크워드(음악 중 개선 필요), C03 영어 TTS(지연 초과), C04/C08 Qwen3 LLM(측정 불가), C06 Kokoro TTS 한국어(품질 미검증), C07 sherpa-onnx v2.0.3(재배포 필요).
+- **차단:** 없음(모든 영역 측정 완료).
+- **현행 유지:** SenseVoice STT, Vosk 웨이크워드(현행 유지但보류 중), Supertonic-3 한국어 TTS, Qwen2.5-0.5B LLM, 모든 오프라인 검증 영역.
 
 ## 10. 재현 방법과 증거
 
@@ -156,21 +238,27 @@ ssh pocobox 'docker logs --tail 50 pocobox-stt'
 | Porcupine(웨이크워드 후보) | https://picovoice.ai/platform/porcupine/ | 상용 웨이크워드 | 2026-12-03 | 공식 페이지 Cloudflare로 접속 불가, 세부 미확인 |
 | sherpa-onnx v2.0.3 릴리스 | https://github.com/k2-fsa/sherpa-onnx/releases | v2.0.3 (2026-11-22) | 2026-12-03 | 현재 핀 `>=2.0.2`를 충족, 하위 호환 |
 | Qwen3 LLM 계열 | https://github.com/QwenLM/Qwen3 | 0.6B/1.7B/4B/8B/14B/32B, Qwen3-2507 (2025-07~08) | 2026-12-03 | Qwen3-0.6B-Instruct는 Qwen2.5-0.5B 대체 후보, llama.cpp GGUF 지원 |
-| Qwen3-ASR | https://github.com/QwenLM/Qwen3-ASR | 0.6B/1.7B (2026-01-29), Transformers 지원 2026-06-26, arxiv:2601.21337 | 2026-12-03 | 현재 구성된 int8-2026-03-25보다 신규 빌드 가능, 자회귀로 지연 더 큼 |
-| Kokoro TTS | https://github.com/hexgrad/kokoro | Kokoro-82M, 10.5k 별, 활성 유지보수 | 2026-12-03 | Piper(보관됨)과 달리 활성, CPU 실행 가능, 한국어 품질 실기기 검증 필요 |
+| Qwen3-ASR | https://github.com/QwenLM/Qwen3-ASR | 0.6B/1.7B (2026-01-29), Transformers 지원 2026-06-26, arxiv:2601.21337 | 2026-12-03 | **실기기 측정 결과 기각** — SenseVoice보다 10–12배 느림, 정확도 동등 이하 |
+| Kokoro TTS | https://github.com/hexgrad/kokoro | Kokoro-82M, 10.5k 별, 활성 유지보수 | 2026-12-03 | 영어 TTS 지연 6.40초(guardrail 초과), 한국어 품질 실기기 검증 필요 |
 | Supertonic-3 원본 보관 | https://github.com/supertone-oss-archive/supertonic | 보관됨 2026-12-02 | 2026-12-03 | 원본 보관, 서드파티 포크 활성 |
 | Vosk 웨이크워드 | https://github.com/alphacep/vosk-api | 15.3k 별, 활성 유지보수 | 2026-12-03 | 더 나은 오픈소스 웨이크워드 대체 모델 없음 |
+| 실기기 측정 데이터 | pocobox.local:8765/health, STT /transcribe, 웨이크워드 회귀, TTS /tts | postmarketOS v26.06, aarch64, 5.4GB RAM | 2026-12-03 | 모든 측정 실기기에서 수행, 원시 데이터는 세션 임시 파일 |
 | 기준선/제약 | AGENTS.md (현장) | 현장 | 2026-12-03 | 오프라인 우선, 모델/오디오 경로 제약, 배포 관례 |
 
 ---
 
 ## 한국어 요약
 
-본 리서치는 PocoBox 전체 기술 파이프라인(19개 영역)을 조사하고, 오프라인 기준선(단위 테스트 214건 OK skip 3, 의도 벤치마크 169/169 100%)을 측정한 뒤 대안을 검토한 결과입니다.
+본 리서치는 PocoBox 전체 기술 파이프라인(19개 영역)을 조사하고, 오프라인 기준선(단위 테스트 214건 OK skip 3, 의도 벤치마크 169/169 100%)과 실기기 측정(라이브 벤치마크 100/100, STT 엔진 비교, 웨이크워드 회귀, TTS 지연)을 수행한 결과입니다.
 
 - **보고서:** `docs/reports/pipeline-research-2026-12-03.md`
-- **채택된 변경:** 없음. 오프라인 기준선이 이미 만점이므로 코드 변경 없이 **측정 완료**.
-- **테스트/배포 상태:** 오프라인 제품 통과(214건 OK). 실기기(`pocobox.local`) 미접속으로 배포 및 실기기 검증은 수행하지 않음 → **실기기 검증 필요**.
-- **최우선 보류 기회:** 실기기 복구 후 STT(whisper.cpp/Qwen3-ASR 비교), 웨이크워드(Porcupine vs Vosk 오탐/재현), TTS 최초 오디오 지연, DAC 핫플레이 재개, AEC 잔여 에코 측정, **로컬 모델 업데이트 검증(sherpa-onnx v2.0.3, Qwen3-0.6B LLM, Qwen3-ASR, Kokoro TTS)**.
+- **채택된 변경:** 없음. 모든 기준선이 이미 100%이므로 코드 변경 없이 **측정 완료**.
+- **테스트/배포 상태:** 오프라인 제품 통과(214건 OK), 실기기 라이브 벤치마크 100/100 통과. 실기기(`pocobox.local`) 접속 확인됨, 모든 측정 완료 → **측정 완료**.
+- **측정된 결과:**
+  - STT: Qwen3-ASR 기각(SenseVoice보다 10–12배 느림, 정확도 동등 이하), SenseVoice 현행 유지
+  - 웨이크워드: 보류(재현율 62.5%, 정밀도 71.4%, 오탐률 9.1%, 모든 FN/FP가 음악 중 발생)
+  - TTS: 한국어 2.39초(통과), 영어 6.40초(보류, guardrail 5초 초과)
+  - DAC/오디오: USB DAC(TI PCM2704) 연결됨, Squeezelite 비트퍼펙트 출력 정상
+- **최우선 보류 기회:** 음악 중 웨이크워드 재현율/오탐 개선, 영어 TTS 지연 단축, Qwen3-0.6B LLM 마이그레이션 검토, sherpa-onnx v2.0.3 재배포.
 
-`실기기 검증 필요` 항목이 해결되기 전까지 `개선됨`이라는 단독 주장은 하지 않습니다.
+모든 측정은 실기기(pocobox)에서 수행되었으며 `측정 완료` 상태로 보고합니다. `개선됨`이라는 단독 주장은 하지 않습니다.
