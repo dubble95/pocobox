@@ -1101,6 +1101,46 @@ class TestGeminiOptimizationAndTelemetry(unittest.TestCase):
         mock_qwen.transcribe_wav.assert_called_once()
         mock_sense.transcribe_wav.assert_not_called()
 
+    def test_stt_server_supertonic_serves_english_when_tts_engine_none(self) -> None:
+        """Verify shared Supertonic-3 engine handles English /tts requests without loading Kokoro."""
+        from infra.stt.stt_server import build_handler
+        import io
+        import json
+
+        mock_sense = MagicMock()
+        mock_sense.model_dir = "/models/sensevoice"
+        mock_sense.default_language = "ko"
+        mock_sense.num_threads = 4
+        mock_sense.load_sec = 0.5
+
+        mock_supertonic = MagicMock()
+        mock_supertonic.available = True
+        mock_supertonic.engine_type = "supertonic-ko"
+        mock_supertonic.model_dir = "/models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
+        mock_supertonic.load_sec = 1.8
+        mock_supertonic.generate_wav.return_value = b"RIFFfakewav"
+
+        handler_cls = build_handler(
+            engine=mock_sense,
+            tts_engine=None,
+            tts_ko_engine=mock_supertonic,
+            default_stt_engine="sensevoice",
+        )
+        h = handler_cls.__new__(handler_cls)
+        h.path = "/tts"
+        body = json.dumps({"text": "Hello quiz", "lang": "en", "num_steps": 3}).encode("utf-8")
+        h.headers = {"Content-Length": str(len(body))}
+        h.rfile = io.BytesIO(body)
+        h.wfile = io.BytesIO()
+        h.send_response = MagicMock()
+        h.send_header = MagicMock()
+        h.end_headers = MagicMock()
+        h.do_POST()
+
+        h.send_response.assert_called_once_with(200)
+        mock_supertonic.generate_wav.assert_called_once_with("Hello quiz", sid=0, speed=1.0, lang="en", num_steps=3)
+        self.assertEqual(h.wfile.getvalue(), b"RIFFfakewav")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

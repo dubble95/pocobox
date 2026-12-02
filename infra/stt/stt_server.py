@@ -509,6 +509,9 @@ def build_handler(
                     num_steps = int(data.get("num_steps", 5))
 
                     active_engine = tts_ko_engine if (lang == "ko" and tts_ko_engine and tts_ko_engine.available) else tts_engine
+                    if (not active_engine or not active_engine.available) and tts_ko_engine and tts_ko_engine.available:
+                        if tts_ko_engine.engine_type.startswith("supertonic"):
+                            active_engine = tts_ko_engine
                     if not active_engine or not active_engine.available:
                         self._send_json(503, {"ok": False, "error": f"TTS engine ({lang}) not available"})
                         return
@@ -588,10 +591,16 @@ def main() -> None:
     )
     qwen3_max_new_tokens = int(os.environ.get("QWEN3_MAX_NEW_TOKENS", "48"))
 
-    tts_model_dir = os.environ.get("TTS_MODEL_DIR", "/models/kokoro-int8-en-v0_19")
+    tts_model_dir = os.environ.get("TTS_MODEL_DIR", "/models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11").strip()
     tts_ko_model_dir = os.environ.get(
         "TTS_KO_MODEL_DIR",
         "/models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11",
+    ).strip()
+    enable_qwen3_raw = os.environ.get("ENABLE_QWEN3_ASR", "").strip().lower()
+    enable_qwen3 = (
+        enable_qwen3_raw in ("1", "true", "yes", "on")
+        if enable_qwen3_raw
+        else default_stt_engine.startswith("qwen")
     )
 
     engine = SenseVoiceEngine(
@@ -607,15 +616,21 @@ def main() -> None:
             max_new_tokens=qwen3_max_new_tokens,
             hotwords=qwen3_hotwords,
         )
-        if Path(qwen3_model_dir).is_dir()
+        if enable_qwen3 and Path(qwen3_model_dir).is_dir()
         else None
     )
-    tts_engine = SherpaTtsEngine(tts_model_dir, num_threads=threads, engine_name="kokoro-int8-en")
     tts_ko_engine = (
         SherpaTtsEngine(tts_ko_model_dir, num_threads=threads, engine_name="supertonic-ko")
-        if Path(tts_ko_model_dir).is_dir()
+        if tts_ko_model_dir and Path(tts_ko_model_dir).is_dir()
         else None
     )
+    if tts_model_dir and tts_model_dir == tts_ko_model_dir and tts_ko_engine is not None:
+        tts_engine = tts_ko_engine
+    elif tts_model_dir and Path(tts_model_dir).is_dir():
+        en_name = "supertonic" if "supertonic" in tts_model_dir else "kokoro-int8-en"
+        tts_engine = SherpaTtsEngine(tts_model_dir, num_threads=threads, engine_name=en_name)
+    else:
+        tts_engine = None
     server = ThreadingHTTPServer(
         (host, port),
         build_handler(
