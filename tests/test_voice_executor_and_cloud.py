@@ -42,6 +42,7 @@ class FakeLMSClient(LMSClient):
         self.volume = 50
         self.muted = False
         self.mode = "stop"
+        self.fail_play = False
         self.played_items: list[str] = []
         self.commands: list[tuple[str, list]] = []
 
@@ -178,6 +179,9 @@ class FakeLMSClient(LMSClient):
             return {"loop_loop": []}
         if command[0] == "tidal" and command[1] == "playlist" and command[2] == "play":
             self.played_items.append(command[3])
+            if self.fail_play:
+                self.mode = "stop"
+                return {"error": "TIDAL play failed: item not playable"}
             self.mode = "play"
             return {}
         if command[0] == "tidal" and command[1] == "playlist" and command[2] == "add":
@@ -267,6 +271,22 @@ class TestVoiceExecutorAndCloud(unittest.TestCase):
         self.assertIn("검색 결과를 찾지 못했습니다", res.message)
         # No exception and no spurious playback
         self.assertFalse(any("play" in str(c) for c in lms.played_items))
+
+    def test_tidal_play_failure_is_reported_not_silent_success(self) -> None:
+        # TIDAL search finds a track but the LMS play command fails.
+        # Before the fix, tidal_search_and_play returned {"ok": True} even when
+        # the play command failed, so the executor reported "재생 시작" with no audio.
+        lms = FakeLMSClient()
+        lms.fail_play = True
+        executor = VoiceExecutor(lms)
+        intent = parse_command("아이유 밤편지 틀어줘")
+        self.assertEqual(intent.action, IntentAction.PLAY_SEARCH)
+        res = executor.execute(intent)
+        # Play failure must be reported as ok=False, not silent success.
+        self.assertFalse(res.ok, res.message)
+        # The play command was attempted (not silently skipped) — played_items
+        # records the item_id passed to "tidal playlist play".
+        self.assertTrue(lms.played_items, "no play command was sent to LMS")
 
     def test_queue_next_command_parsing_and_execution(self) -> None:
         lms = FakeLMSClient()

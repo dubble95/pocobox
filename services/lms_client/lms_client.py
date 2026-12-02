@@ -49,6 +49,21 @@ def _tokenize(text: str) -> set[str]:
     return {t for t in re.findall(r"[0-9a-zA-Z가-힣]+", text.lower()) if len(t) >= 1}
 
 
+def _is_lms_error(result: Any) -> bool:
+    """Return True if an LMS JSON-RPC result indicates a command failure.
+
+    LMS ``slim.request`` returns ``{"result": {...}}`` on success and
+    ``{"result": {"error": "..."}}`` / ``{"result": null}`` on failure.
+    ``LMSClient.call()`` returns ``body.get("result", {})``, so an empty dict
+    means success while ``None`` or a dict carrying an "error" key means failure.
+    """
+    if result is None:
+        return True
+    if isinstance(result, dict):
+        return bool(result.get("error"))
+    return False
+
+
 def _score_candidate(item: dict[str, Any], query: str, *, is_classical: bool = False) -> float:
     name = str(item.get("name", "")).strip()
     if not name:
@@ -582,11 +597,55 @@ class LMSClient:
                         tracks_count = int(st.get("playlist_tracks") or 0)
                         if play_action in ("insert", "queue_next") and (is_playing or tracks_count > 0):
                             for extra_t in reversed(suite):
-                                self.call(player_id, ["tidal", "playlist", "insert", f"item_id:{extra_t['id']}"])
+                                ins_res = self.call(player_id, ["tidal", "playlist", "insert", f"item_id:{extra_t['id']}"])
+                                if _is_lms_error(ins_res):
+                                    return {
+                                        "ok": False,
+                                        "error": f"TIDAL 재생 명령 실패: '{q}'",
+                                        "tried_queries": [q],
+                                        "matched_query": q,
+                                        "category": "classical_work",
+                                        "item_id": str(extra_t.get("id")),
+                                        "title": str(extra_t.get("name")),
+                                        "candidates": [
+                                            {"id": it.get("id"), "name": it.get("name"), "type": it.get("type")}
+                                            for it in suite
+                                        ],
+                                    }
                         else:
-                            self.tidal_play_item(player_id, str(track_1["id"]))
+                            play_res = self.tidal_play_item(player_id, str(track_1["id"]))
+                            if _is_lms_error(play_res):
+                                return {
+                                    "ok": False,
+                                    "error": f"TIDAL 재생 명령 실패: '{q}'",
+                                    "tried_queries": [q],
+                                    "matched_query": q,
+                                    "category": "classical_work",
+                                    "item_id": str(track_1.get("id")),
+                                    "title": display_title,
+                                    "album_name": alb_title,
+                                    "movements_count": len(suite),
+                                    "candidates": [
+                                        {"id": it.get("id"), "name": it.get("name"), "type": it.get("type")}
+                                        for it in suite
+                                    ],
+                                }
                             for extra_t in suite[1:]:
-                                self.call(player_id, ["tidal", "playlist", "add", f"item_id:{extra_t['id']}"])
+                                add_res = self.call(player_id, ["tidal", "playlist", "add", f"item_id:{extra_t['id']}"])
+                                if _is_lms_error(add_res):
+                                    return {
+                                        "ok": False,
+                                        "error": f"TIDAL 재생 명령 실패: '{q}'",
+                                        "tried_queries": [q],
+                                        "matched_query": q,
+                                        "category": "classical_work",
+                                        "item_id": str(extra_t.get("id")),
+                                        "title": str(extra_t.get("name")),
+                                        "candidates": [
+                                            {"id": it.get("id"), "name": it.get("name"), "type": it.get("type")}
+                                            for it in suite
+                                        ],
+                                    }
 
                     return {
                         "ok": True,
@@ -658,9 +717,37 @@ class LMSClient:
                     is_playing = st.get("mode") == "play"
                     tracks_count = int(st.get("playlist_tracks") or 0)
                     if play_action in ("insert", "queue_next") and (is_playing or tracks_count > 0):
-                        self.call(player_id, ["tidal", "playlist", "insert", f"item_id:{play_id}"])
+                        ins_res = self.call(player_id, ["tidal", "playlist", "insert", f"item_id:{play_id}"])
+                        if _is_lms_error(ins_res):
+                            return {
+                                "ok": False,
+                                "error": f"TIDAL 재생 명령 실패: '{q}'",
+                                "tried_queries": tried,
+                                "matched_query": q,
+                                "category": cat_name,
+                                "item_id": play_id,
+                                "title": best_title,
+                                "candidates": [
+                                    {"id": it.get("id"), "name": it.get("name"), "type": it.get("type")}
+                                    for it in ranked[:5]
+                                ],
+                            }
                     else:
-                        self.tidal_play_item(player_id, play_id)
+                        play_res = self.tidal_play_item(player_id, play_id)
+                        if _is_lms_error(play_res):
+                            return {
+                                "ok": False,
+                                "error": f"TIDAL 재생 명령 실패: '{q}'",
+                                "tried_queries": tried,
+                                "matched_query": q,
+                                "category": cat_name,
+                                "item_id": play_id,
+                                "title": best_title,
+                                "candidates": [
+                                    {"id": it.get("id"), "name": it.get("name"), "type": it.get("type")}
+                                    for it in ranked[:5]
+                                ],
+                            }
 
                 return {
                     "ok": True,
