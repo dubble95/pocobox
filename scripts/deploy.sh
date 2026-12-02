@@ -97,6 +97,13 @@ ENABLE_LOCAL_LLM=1
 LOCAL_LLM_URL=http://127.0.0.1:8767
 LOCAL_LLM_TIMEOUT=3.5
 ENV_EOF
+
+# Low-battery safe shutdown: the aging battery can sag fast, so trigger the
+# clean upower PowerOff at 15% (upstream default 3%) with warning thresholds above it.
+if [ -f /etc/UPower/UPower.conf ]; then
+	sed -i -E "s/^#?PercentageLow=.*/PercentageLow=25/; s/^#?PercentageCritical=.*/PercentageCritical=20/; s/^#?PercentageAction=.*/PercentageAction=15/" /etc/UPower/UPower.conf
+	systemctl try-restart upower.service 2>/dev/null || true
+fi
 install -m 0644 \$SRC/greetd-kiosk.toml /etc/pocobox/greetd-kiosk.toml
 
 install -m 0644 \$SRC/pocobox-pulseaudio.service /etc/systemd/system/pocobox-pulseaudio.service
