@@ -36,6 +36,7 @@ AVAILABLE_VOICES: tuple[dict[str, str], ...] = (
     {"id": "google", "label": "Google 기본 TTS (한국어 여성)", "engine": "google"},
     {"id": "kokoro-en", "label": "Kokoro (로컬 고음질 영어 · 오프라인)", "engine": "kokoro"},
     {"id": "supertonic-ko", "label": "Supertonic-3 (로컬 고음질 한국어 · 오프라인)", "engine": "supertonic"},
+    {"id": "supertonic-en", "label": "Supertonic-3 (로컬 고속 영어 · 오프라인)", "engine": "supertonic"},
     {"id": "local-ko", "label": "Local TTS (로컬 한국어 · 오프라인)", "engine": "local"},
 )
 
@@ -71,10 +72,15 @@ def resolve_bilingual_voices(voice: str | None = None, en_voice: str | None = No
     if explicit_en not in VALID_VOICE_IDS:
         explicit_en = ""
 
-    if explicit_en == "kokoro-en":
-        return (base if base != "kokoro-en" else default_tts_voice()), explicit_en
-    if base == "kokoro-en":
+    if explicit_en in ("kokoro-en", "supertonic-en"):
+        ko_pair = base if base not in ("kokoro-en", "supertonic-en") else default_tts_voice()
+        if ko_pair in ("kokoro-en", "supertonic-en"):
+            ko_pair = "supertonic-ko"
+        return ko_pair, explicit_en
+    if base in ("kokoro-en", "supertonic-en"):
         return default_tts_voice(), base
+    if base == "supertonic-ko":
+        return base, (explicit_en or ("supertonic-en" if not edge_tts_available() else default_english_tts_voice()))
     if base == "local-ko":
         return base, (explicit_en or default_english_tts_voice())
 
@@ -532,6 +538,13 @@ def _synthesize_chunk_mp3(chunk: str, lang: str, voice: str, rate_pct: int, pitc
     return fetch_tts_mp3(chunk, lang=lang)
 
 
+def _local_tts_steps() -> int:
+    try:
+        return max(3, min(20, int(os.environ.get("LOCAL_TTS_STEPS", "5"))))
+    except Exception:
+        return 5
+
+
 def synthesize_pcm(
     text: str,
     lang: str,
@@ -554,9 +567,31 @@ def synthesize_pcm(
                 fallback_voice = "en-US-JennyNeural" if edge_tts_available() else "google"
             return synthesize_pcm(text, lang, fallback_voice, rate_pct, pitch_hz)
 
+    if voice == "supertonic-en":
+        try:
+            steps = _local_tts_steps()
+            kwargs: dict[str, object] = {"lang": "en", "num_steps": steps}
+            if rate_pct:
+                kwargs["speed"] = round(max(0.7, min(1.3, 1.0 + rate_pct / 100.0)), 2)
+            wav_bytes = fetch_local_tts_wav(text, **kwargs)  # type: ignore[arg-type]
+            if wav_bytes:
+                pcm = _decode_wav_pcm16_bytes(wav_bytes)
+                if pcm:
+                    return pcm
+        except Exception as exc:
+            log.warning("Supertonic English TTS failed for %r, falling back to edge/google: %s", text[:30], exc)
+            fallback_voice = default_english_tts_voice()
+            if fallback_voice == "supertonic-en":
+                fallback_voice = "en-US-JennyNeural" if edge_tts_available() else "google"
+            return synthesize_pcm(text, "en", fallback_voice, rate_pct, pitch_hz)
+
     if voice in ("local-ko", "supertonic-ko") or voice.startswith("local-") or voice.startswith("supertonic"):
         try:
-            wav_bytes = fetch_local_tts_wav(text, lang="ko", num_steps=5)
+            steps = _local_tts_steps()
+            kwargs_ko: dict[str, object] = {"lang": "ko", "num_steps": steps}
+            if rate_pct:
+                kwargs_ko["speed"] = round(max(0.7, min(1.3, 1.0 + rate_pct / 100.0)), 2)
+            wav_bytes = fetch_local_tts_wav(text, **kwargs_ko)  # type: ignore[arg-type]
             if wav_bytes:
                 pcm = _decode_wav_pcm16_bytes(wav_bytes)
                 if pcm:
@@ -588,6 +623,17 @@ def synthesize_pcm(
                 pcm_parts.append(dec.stdout)
         except Exception as exc:
             log.warning("TTS synthesis failed for chunk %r: %s", chunk[:30], exc)
+            # Offline resilience: fall back to on-device Supertonic TTS if LOCAL_TTS_URL is configured
+            if os.environ.get("LOCAL_TTS_URL", "").strip():
+                try:
+                    local_lang = "en" if lang == "en" else "ko"
+                    wav_bytes = fetch_local_tts_wav(chunk, lang=local_lang, num_steps=_local_tts_steps())
+                    local_pcm = _decode_wav_pcm16_bytes(wav_bytes)
+                    if local_pcm:
+                        pcm_parts.append(local_pcm)
+                        continue
+                except Exception as local_exc:
+                    log.debug("Offline local TTS fallback failed for %r: %s", chunk[:30], local_exc)
             break
     return b"".join(pcm_parts)
 

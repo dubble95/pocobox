@@ -613,6 +613,22 @@ class TestVoiceQAAndTTS(unittest.TestCase):
             pcm_ko_fb = synthesize_pcm("안녕하세요 폴백", lang="ko", voice="local-ko", rate_pct=0, pitch_hz=0)
             self.assertEqual(pcm_ko_fb, b"\x00\x10" * 100)
 
+        # Supertonic English routing + LOCAL_TTS_STEPS + offline cloud-failure fallback
+        with mock.patch("voice_control.tts.edge_tts_available", return_value=False), \
+             mock.patch.dict(os.environ, {"TTS_EN_VOICE": "", "LOCAL_TTS_STEPS": "3", "LOCAL_TTS_URL": "http://127.0.0.1:8766/tts"}, clear=False):
+            self.assertEqual(resolve_bilingual_voices("supertonic-ko"), ("supertonic-ko", "supertonic-en"))
+            with mock.patch("voice_control.tts.fetch_local_tts_wav", return_value=valid_wav) as mock_en:
+                pcm_en = synthesize_pcm("Good morning", lang="en", voice="supertonic-en", rate_pct=-10, pitch_hz=0)
+                mock_en.assert_called_once_with("Good morning", lang="en", num_steps=3, speed=0.9)
+                self.assertEqual(len(pcm_en), 240 * 2)
+
+            # Cloud TTS fails (offline) -> automatically falls back to local Supertonic WAV
+            with mock.patch("voice_control.tts._synthesize_chunk_mp3", side_effect=RuntimeError("Network unreachable")), \
+                 mock.patch("voice_control.tts.fetch_local_tts_wav", return_value=valid_wav) as mock_off:
+                pcm_off = synthesize_pcm("네트워크 없음", lang="ko", voice="google", rate_pct=0, pitch_hz=0)
+                mock_off.assert_called_once_with("네트워크 없음", lang="ko", num_steps=3)
+                self.assertEqual(len(pcm_off), 240 * 2)
+
     def test_format_now_playing_response_and_controller_bilingual_pronunciation(self) -> None:
         self.assertEqual(
             format_now_playing_response(
@@ -795,6 +811,7 @@ class TestVoiceQAAndTTS(unittest.TestCase):
 
         # 3. Dynamic LOCAL_LLM_MODEL reporting in health check
         with mock.patch.dict(os.environ, {"LOCAL_LLM_MODEL": "qwen2.5-1.5b-instruct"}), \
+             mock.patch.object(interp, "_session", None), \
              mock.patch("urllib.request.urlopen") as mock_url:
             mock_resp = mock.MagicMock()
             mock_resp.read.return_value = b'{"status": "ok"}'
