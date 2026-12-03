@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 
-UI_VERSION = "14"
+UI_VERSION = os.environ.get("POCOBOX_UI_VERSION", "14")
 
 DISPLAY_MANIFEST = json.dumps(
     {

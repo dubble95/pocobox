@@ -98,6 +98,15 @@ LOCAL_LLM_URL=http://127.0.0.1:8767
 LOCAL_LLM_TIMEOUT=3.5
 ENV_EOF
 
+# Auto-increment UI_VERSION build number on every deploy
+if grep -q "^POCOBOX_UI_VERSION=" /etc/pocobox/voice.env 2>/dev/null; then
+    CURRENT_UI_VERSION=\$(grep "^POCOBOX_UI_VERSION=" /etc/pocobox/voice.env | cut -d= -f2)
+    NEW_UI_VERSION=\$((CURRENT_UI_VERSION + 1))
+    sed -i "s/^POCOBOX_UI_VERSION=.*/POCOBOX_UI_VERSION=\$NEW_UI_VERSION/" /etc/pocobox/voice.env
+else
+    echo "POCOBOX_UI_VERSION=15" >> /etc/pocobox/voice.env
+fi
+
 # Low-battery safe shutdown: the aging battery can sag fast, so trigger the
 # clean upower PowerOff at 15% (upstream default 3%) with warning thresholds above it.
 if [ -f /etc/UPower/UPower.conf ]; then
