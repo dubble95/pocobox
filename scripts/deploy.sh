@@ -49,41 +49,45 @@ scp "${REPO_DIR}/services/usb_dac_autoplay/pocobox_dac_autoplay.py" "${HOST}:/tm
 scp "${REPO_DIR}/tests/run_wake_regression.py" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}"/services/voice_control/*.py "${HOST}:/tmp/pocobox-deploy/voice_control/"
 
-SSH_TTY_OPT=""
-[ -t 0 ] && SSH_TTY_OPT="-tt"
-ssh ${SSH_TTY_OPT} "${HOST}" 'sudo sh -c "
+# Write the remote setup script to a local temp file, then scp and execute it.
+# This avoids the quoting/escaping nightmare of passing a multi-line script
+# through ssh 'sudo sh -c "..."' (nested double quotes in sed/heredocs break it).
+REMOTE_SCRIPT="$(mktemp)"
+cat > "${REMOTE_SCRIPT}" << 'REMOTE_SCRIPT_EOF'
 set -eu
 SRC=/tmp/pocobox-deploy
+UI_VERSION_PLACEHOLDER
+
 mkdir -p /srv/pocobox/lms/config /srv/pocobox/lms/music /srv/pocobox/lms/playlist /srv/pocobox/stt /srv/pocobox/bin/voice_control /srv/pocobox/logs/wake_clips /srv/pocobox/logs/command_clips /etc/pocobox /var/lib/pocobox /etc/NetworkManager/conf.d /etc/systemd/sleep.conf.d /etc/systemd/system/greetd.service.d /home/user/.local/share/applications
 chown user:user /var/lib/pocobox
 
-install -m 0644 \$SRC/docker-compose.yml /srv/pocobox/lms/docker-compose.yml
-install -m 0644 \$SRC/stt/Dockerfile /srv/pocobox/stt/Dockerfile
-install -m 0644 \$SRC/stt/docker-compose.yml /srv/pocobox/stt/docker-compose.yml
-install -m 0755 \$SRC/stt/stt_server.py /srv/pocobox/stt/stt_server.py
-install -m 0755 \$SRC/build-squeezelite.sh /srv/pocobox/bin/build-squeezelite.sh
-install -m 0644 \$SRC/pocobox_aec3.cpp /srv/pocobox/bin/pocobox_aec3.cpp
-install -m 0755 \$SRC/build-aec3.sh /srv/pocobox/bin/build-aec3.sh
-install -m 0755 \$SRC/patch-usb-host-dtb.sh /srv/pocobox/bin/patch-usb-host-dtb.sh
-install -m 0755 \$SRC/restore-usb-peripheral-dtb.sh /srv/pocobox/bin/restore-usb-peripheral-dtb.sh
-install -m 0644 \$SRC/pocobox_cage_touch.c /srv/pocobox/bin/pocobox_cage_touch.c
-install -m 0755 \$SRC/build-cage-touch.sh /srv/pocobox/bin/build-cage-touch.sh
-install -m 0755 \$SRC/pocobox-kiosk-start.sh /srv/pocobox/bin/pocobox-kiosk-start.sh
-install -m 0755 \$SRC/pocobox-autorotate.py /srv/pocobox/bin/pocobox-autorotate.py
-install -m 0755 \$SRC/pocobox-backlight.py /srv/pocobox/bin/pocobox-backlight.py
-install -m 0755 \$SRC/restore-phosh-display.sh /srv/pocobox/bin/restore-phosh-display.sh
-install -m 0755 \$SRC/lms_client.py /srv/pocobox/bin/lms_client.py
-install -m 0755 \$SRC/pocobox_dac_autoplay.py /srv/pocobox/bin/pocobox_dac_autoplay.py
-install -m 0755 \$SRC/run_wake_regression.py /srv/pocobox/bin/run_wake_regression.py
-install -m 0644 \$SRC/voice_control/*.py /srv/pocobox/bin/voice_control/
+install -m 0644 "${SRC}/docker-compose.yml" /srv/pocobox/lms/docker-compose.yml
+install -m 0644 "${SRC}/stt/Dockerfile" /srv/pocobox/stt/Dockerfile
+install -m 0644 "${SRC}/stt/docker-compose.yml" /srv/pocobox/stt/docker-compose.yml
+install -m 0755 "${SRC}/stt/stt_server.py" /srv/pocobox/stt/stt_server.py
+install -m 0755 "${SRC}/build-squeezelite.sh" /srv/pocobox/bin/build-squeezelite.sh
+install -m 0644 "${SRC}/pocobox_aec3.cpp" /srv/pocobox/bin/pocobox_aec3.cpp
+install -m 0755 "${SRC}/build-aec3.sh" /srv/pocobox/bin/build-aec3.sh
+install -m 0755 "${SRC}/patch-usb-host-dtb.sh" /srv/pocobox/bin/patch-usb-host-dtb.sh
+install -m 0755 "${SRC}/restore-usb-peripheral-dtb.sh" /srv/pocobox/bin/restore-usb-peripheral-dtb.sh
+install -m 0644 "${SRC}/pocobox_cage_touch.c" /srv/pocobox/bin/pocobox_cage_touch.c
+install -m 0755 "${SRC}/build-cage-touch.sh" /srv/pocobox/bin/build-cage-touch.sh
+install -m 0755 "${SRC}/pocobox-kiosk-start.sh" /srv/pocobox/bin/pocobox-kiosk-start.sh
+install -m 0755 "${SRC}/pocobox-autorotate.py" /srv/pocobox/bin/pocobox-autorotate.py
+install -m 0755 "${SRC}/pocobox-backlight.py" /srv/pocobox/bin/pocobox-backlight.py
+install -m 0755 "${SRC}/restore-phosh-display.sh" /srv/pocobox/bin/restore-phosh-display.sh
+install -m 0755 "${SRC}/lms_client.py" /srv/pocobox/bin/lms_client.py
+install -m 0755 "${SRC}/pocobox_dac_autoplay.py" /srv/pocobox/bin/pocobox_dac_autoplay.py
+install -m 0755 "${SRC}/run_wake_regression.py" /srv/pocobox/bin/run_wake_regression.py
+install -m 0644 ${SRC}/voice_control/*.py /srv/pocobox/bin/voice_control/
 chmod +x /srv/pocobox/bin/voice_control/daemon.py /srv/pocobox/bin/voice_control/cli.py
 
 ln -sf /srv/pocobox/bin/lms_client.py /usr/local/bin/pocobox-lms
 ln -sf /srv/pocobox/bin/voice_control/cli.py /usr/local/bin/pocobox-voice
 
-[ -f /etc/pocobox/squeezelite.env ] || install -m 0644 \$SRC/squeezelite.env /etc/pocobox/squeezelite.env
-[ -f /etc/pocobox/dac-autoplay.env ] || install -m 0644 \$SRC/dac-autoplay.env /etc/pocobox/dac-autoplay.env
-[ -f /etc/pocobox/display.env ] || install -m 0644 \$SRC/display.env /etc/pocobox/display.env
+[ -f /etc/pocobox/squeezelite.env ] || install -m 0644 "${SRC}/squeezelite.env" /etc/pocobox/squeezelite.env
+[ -f /etc/pocobox/dac-autoplay.env ] || install -m 0644 "${SRC}/dac-autoplay.env" /etc/pocobox/dac-autoplay.env
+[ -f /etc/pocobox/display.env ] || install -m 0644 "${SRC}/display.env" /etc/pocobox/display.env
 grep -q "DISPLAY_ROTATION" /etc/pocobox/display.env 2>/dev/null || cat << "DISP_EOF" >> /etc/pocobox/display.env
 
 # Screen rotation: auto (accelerometer via iio-sensor-proxy), or fixed normal|90|180|270
@@ -92,7 +96,7 @@ DISPLAY_POWER_MODE=auto
 DISPLAY_IDLE_OFF_SEC=10
 DISPLAY_TOUCH_WAKE_SEC=15
 DISP_EOF
-[ -f /etc/pocobox/voice.env ] || install -m 0600 -o user -g user \$SRC/voice.env.example /etc/pocobox/voice.env
+[ -f /etc/pocobox/voice.env ] || install -m 0600 -o user -g user "${SRC}/voice.env.example" /etc/pocobox/voice.env
 grep -q "ENABLE_LOCAL_LLM" /etc/pocobox/voice.env 2>/dev/null || cat << "ENV_EOF" >> /etc/pocobox/voice.env
 
 # Tier 3: Local SLM (Qwen2.5-0.5B via llama-server on Kryo CPU)
@@ -103,38 +107,38 @@ ENV_EOF
 
 # Set UI_VERSION from git commit count (auto-increments on every deploy)
 if grep -q "^POCOBOX_UI_VERSION=" /etc/pocobox/voice.env 2>/dev/null; then
-    sed -i "s/^POCOBOX_UI_VERSION=.*/POCOBOX_UI_VERSION='"$UI_VERSION"'/" /etc/pocobox/voice.env
+    sed -i "s/^POCOBOX_UI_VERSION=.*/POCOBOX_UI_VERSION=${UI_VERSION}/" /etc/pocobox/voice.env
 else
-    echo "POCOBOX_UI_VERSION='"$UI_VERSION"'" >> /etc/pocobox/voice.env
+    echo "POCOBOX_UI_VERSION=${UI_VERSION}" >> /etc/pocobox/voice.env
 fi
 
 # Low-battery safe shutdown: the aging battery can sag fast, so trigger the
 # clean upower PowerOff at 15% (upstream default 3%) with warning thresholds above it.
 if [ -f /etc/UPower/UPower.conf ]; then
-	sed -i -E "s/^#?PercentageLow=.*/PercentageLow=25/; s/^#?PercentageCritical=.*/PercentageCritical=20/; s/^#?PercentageAction=.*/PercentageAction=15/" /etc/UPower/UPower.conf
-	systemctl try-restart upower.service 2>/dev/null || true
+    sed -i -E 's/^#?PercentageLow=.*/PercentageLow=25/; s/^#?PercentageCritical=.*/PercentageCritical=20/; s/^#?PercentageAction=.*/PercentageAction=15/' /etc/UPower/UPower.conf
+    systemctl try-restart upower.service 2>/dev/null || true
 fi
-install -m 0644 \$SRC/greetd-kiosk.toml /etc/pocobox/greetd-kiosk.toml
+install -m 0644 "${SRC}/greetd-kiosk.toml" /etc/pocobox/greetd-kiosk.toml
 
-install -m 0644 \$SRC/pocobox-pulseaudio.service /etc/systemd/system/pocobox-pulseaudio.service
-install -m 0644 \$SRC/pocobox-squeezelite.service /etc/systemd/system/pocobox-squeezelite.service
-install -m 0644 \$SRC/pocobox-dac-autoplay.service /etc/systemd/system/pocobox-dac-autoplay.service
-install -m 0644 \$SRC/pocobox-llama.service /etc/systemd/system/pocobox-llama.service
-install -m 0644 \$SRC/pocobox-voice.service /etc/systemd/system/pocobox-voice.service
-install -m 0644 \$SRC/pocobox-daily-quiz.service /etc/systemd/system/pocobox-daily-quiz.service
-install -m 0644 \$SRC/pocobox-daily-quiz.timer /etc/systemd/system/pocobox-daily-quiz.timer
-install -m 0644 \$SRC/pocobox-backlight.service /etc/systemd/system/pocobox-backlight.service
-install -m 0644 \$SRC/pocobox-autorotate.service /etc/systemd/system/pocobox-autorotate.service
-install -m 0644 \$SRC/99-pocobox-kiosk.conf /etc/systemd/system/greetd.service.d/override.conf
+install -m 0644 "${SRC}/pocobox-pulseaudio.service" /etc/systemd/system/pocobox-pulseaudio.service
+install -m 0644 "${SRC}/pocobox-squeezelite.service" /etc/systemd/system/pocobox-squeezelite.service
+install -m 0644 "${SRC}/pocobox-dac-autoplay.service" /etc/systemd/system/pocobox-dac-autoplay.service
+install -m 0644 "${SRC}/pocobox-llama.service" /etc/systemd/system/pocobox-llama.service
+install -m 0644 "${SRC}/pocobox-voice.service" /etc/systemd/system/pocobox-voice.service
+install -m 0644 "${SRC}/pocobox-daily-quiz.service" /etc/systemd/system/pocobox-daily-quiz.service
+install -m 0644 "${SRC}/pocobox-daily-quiz.timer" /etc/systemd/system/pocobox-daily-quiz.timer
+install -m 0644 "${SRC}/pocobox-backlight.service" /etc/systemd/system/pocobox-backlight.service
+install -m 0644 "${SRC}/pocobox-autorotate.service" /etc/systemd/system/pocobox-autorotate.service
+install -m 0644 "${SRC}/99-pocobox-kiosk.conf" /etc/systemd/system/greetd.service.d/override.conf
 mkdir -p /etc/udev/rules.d
-install -m 0644 \$SRC/95-pocobox-touchscreen.rules /etc/udev/rules.d/95-pocobox-touchscreen.rules
+install -m 0644 "${SRC}/95-pocobox-touchscreen.rules" /etc/udev/rules.d/95-pocobox-touchscreen.rules
 udevadm control --reload-rules
 udevadm trigger --subsystem-match=input --action=change 2>/dev/null || true
 
-install -m 0644 \$SRC/99-pocobox-no-powersave.conf /etc/NetworkManager/conf.d/99-pocobox-no-powersave.conf
-install -m 0644 \$SRC/99-pocobox-nosuspend.conf /etc/systemd/sleep.conf.d/99-pocobox-nosuspend.conf
-install -m 0644 \$SRC/55_pocobox.nft /etc/nftables.d/55_pocobox.nft
-install -m 0644 -o user -g user \$SRC/pocobox-voice.desktop /home/user/.local/share/applications/pocobox-voice.desktop
+install -m 0644 "${SRC}/99-pocobox-no-powersave.conf" /etc/NetworkManager/conf.d/99-pocobox-no-powersave.conf
+install -m 0644 "${SRC}/99-pocobox-nosuspend.conf" /etc/systemd/sleep.conf.d/99-pocobox-nosuspend.conf
+install -m 0644 "${SRC}/55_pocobox.nft" /etc/nftables.d/55_pocobox.nft
+install -m 0644 -o user -g user "${SRC}/pocobox-voice.desktop" /home/user/.local/share/applications/pocobox-voice.desktop
 
 addgroup user input 2>/dev/null || true
 addgroup user video 2>/dev/null || true
@@ -159,7 +163,7 @@ if [ -f /srv/pocobox/models/qwen2.5-0.5b-instruct-q4_k_m.gguf ] && command -v ll
   systemctl enable --now pocobox-llama.service || echo WARN_pocobox_llama_start_skipped
 fi
 
-rm -rf \$SRC
+rm -rf "${SRC}"
 
 if ! command -v wlr-randr >/dev/null 2>&1 && command -v apk >/dev/null 2>&1; then
   apk add --no-cache wlr-randr || true
@@ -170,5 +174,17 @@ systemctl restart nftables 2>/dev/null || nft -f /etc/nftables.d/55_pocobox.nft 
 systemctl reload NetworkManager 2>/dev/null || true
 systemctl enable --now pocobox-pulseaudio.service pocobox-squeezelite.service pocobox-dac-autoplay.service pocobox-voice.service pocobox-daily-quiz.timer pocobox-backlight.service pocobox-autorotate.service
 systemctl restart pocobox-dac-autoplay.service pocobox-voice.service greetd.service pocobox-backlight.service pocobox-autorotate.service
-"'
+REMOTE_SCRIPT_EOF
+
+# Inject the actual UI_VERSION (git commit count) into the remote script
+sed -i '' "s/UI_VERSION_PLACEHOLDER/UI_VERSION=${UI_VERSION}/" "${REMOTE_SCRIPT}"
+
+scp "${REMOTE_SCRIPT}" "${HOST}:/tmp/pocobox-deploy/remote_setup.sh"
+
+SSH_TTY_OPT=""
+[ -t 0 ] && SSH_TTY_OPT="-tt"
+ssh ${SSH_TTY_OPT} "${HOST}" 'sudo sh /tmp/pocobox-deploy/remote_setup.sh'
+
+rm -f "${REMOTE_SCRIPT}"
+
 echo "==> Deploy complete!"
