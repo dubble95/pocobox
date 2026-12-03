@@ -147,7 +147,14 @@ addgroup user video 2>/dev/null || true
 chown -R user:user /srv/pocobox/bin /srv/pocobox/logs /srv/pocobox/stt /home/user/.local/share/applications
 
 if [ -d /srv/pocobox/models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17 ] && command -v docker >/dev/null 2>&1; then
-  (cd /srv/pocobox/stt && docker compose up -d --build) || echo WARN_pocobox_stt_start_skipped
+  if ! (cd /srv/pocobox/stt && docker compose up -d --build); then
+    # A failed build must not silently leave the previous container running with
+    # stale compose env (observed 2026-12-03: the running STT container kept the
+    # old TTS model env after a deploy because its build step failed). Recreate
+    # with the already-present image so env changes still take effect.
+    echo WARN_pocobox_stt_build_failed_recreating_with_existing_image
+    (cd /srv/pocobox/stt && docker compose up -d) || echo WARN_pocobox_stt_start_skipped
+  fi
 fi
 
 if [ ! -f /usr/local/lib/libpocobox_aec3.so ] || [ /srv/pocobox/bin/pocobox_aec3.cpp -nt /usr/local/lib/libpocobox_aec3.so ]; then
