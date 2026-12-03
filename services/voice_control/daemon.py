@@ -2374,8 +2374,9 @@ class VoiceController:
         quiz_active = bool(self.quiz.active or self._quiz_loop_active)
         voice_active = bool(self._tts_speaking or self._manual_busy)
         yt_active = bool(self.youtube.active)
+        yt_playing = bool(self.youtube.active and self.youtube.playing)
         wake_rem = max(0.0, self._display_wake_until - time.monotonic())
-        keep_awake = bool(music_playing or quiz_active or voice_active or yt_active or wake_rem > 0.0)
+        keep_awake = bool(music_playing or quiz_active or voice_active or yt_playing or wake_rem > 0.0)
         return {
             "ok": True,
             "ui_version": UI_VERSION,
