@@ -4,7 +4,10 @@ set -euo pipefail
 HOST="${1:-pocobox}"
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
-echo "==> Deploying PocoBox full stack (Phases 1-4) to ${HOST}..."
+# Use the git commit count as the UI build number so it auto-increments on every deploy.
+UI_VERSION="$(git -C "${REPO_DIR}" rev-list --count HEAD)"
+
+echo "==> Deploying PocoBox full stack (Phases 1-4) to ${HOST}... (UI_VERSION=${UI_VERSION})"
 
 ssh "${HOST}" 'mkdir -p /tmp/pocobox-deploy/voice_control /tmp/pocobox-deploy/stt'
 
@@ -98,13 +101,11 @@ LOCAL_LLM_URL=http://127.0.0.1:8767
 LOCAL_LLM_TIMEOUT=3.5
 ENV_EOF
 
-# Auto-increment UI_VERSION build number on every deploy
+# Set UI_VERSION from git commit count (auto-increments on every deploy)
 if grep -q "^POCOBOX_UI_VERSION=" /etc/pocobox/voice.env 2>/dev/null; then
-    CURRENT_UI_VERSION=\$(grep "^POCOBOX_UI_VERSION=" /etc/pocobox/voice.env | cut -d= -f2)
-    NEW_UI_VERSION=\$((CURRENT_UI_VERSION + 1))
-    sed -i "s/^POCOBOX_UI_VERSION=.*/POCOBOX_UI_VERSION=\$NEW_UI_VERSION/" /etc/pocobox/voice.env
+    sed -i "s/^POCOBOX_UI_VERSION=.*/POCOBOX_UI_VERSION='"$UI_VERSION"'/" /etc/pocobox/voice.env
 else
-    echo "POCOBOX_UI_VERSION=15" >> /etc/pocobox/voice.env
+    echo "POCOBOX_UI_VERSION='"$UI_VERSION"'" >> /etc/pocobox/voice.env
 fi
 
 # Low-battery safe shutdown: the aging battery can sag fast, so trigger the
