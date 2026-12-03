@@ -1577,7 +1577,9 @@ DISPLAY_HTML = r"""<!doctype html>
       updateQuizBadge(s.quiz);
 
       if (s.youtube && s.youtube.active && !ytActive) {
-        if (s.youtube.current) {
+        if (s.youtube.videos && s.youtube.videos.length > 0) {
+          startYouTubePlayback(s.youtube.videos, s.youtube.index || 0, s.youtube.query || "kpop");
+        } else if (s.youtube.current) {
           startYouTubePlayback([s.youtube.current], s.youtube.index || 0, s.youtube.query || "kpop");
         }
       } else if (s.youtube && !s.youtube.active && ytActive) {
