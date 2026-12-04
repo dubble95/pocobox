@@ -319,10 +319,13 @@ class RollingAudioRecorder:
         segments: list[dict[str, Any]] = []
         for wav_path in sorted(self.buffer_dir.glob("segment_*.wav")):
             meta_path = wav_path.with_suffix(".json")
-            entry: dict[str, Any] = {
-                "file": wav_path.name,
-                "size_bytes": wav_path.stat().st_size,
-            }
+            try:
+                entry: dict[str, Any] = {
+                    "file": wav_path.name,
+                    "size_bytes": wav_path.stat().st_size,
+                }
+            except FileNotFoundError:
+                continue
             if meta_path.is_file():
                 try:
                     entry.update(json.loads(meta_path.read_text(encoding="utf-8")))

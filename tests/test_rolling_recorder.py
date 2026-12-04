@@ -101,6 +101,28 @@ class TestRollingAudioRecorder(unittest.TestCase):
 
             recorder.close()
 
+    def test_list_segments_skips_file_pruned_after_glob(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            buf_dir = Path(td)
+            recorder = RollingAudioRecorder(buffer_dir=buf_dir, enabled=False)
+            pruned = buf_dir / "segment_20261204_000000_000.wav"
+            valid = buf_dir / "segment_20261204_000030_000.wav"
+            pruned.write_bytes(b"RIFF-pruned")
+            valid.write_bytes(b"RIFF-valid")
+
+            real_stat = Path.stat
+
+            def racing_stat(path: Path, *args, **kwargs):
+                if path == pruned:
+                    raise FileNotFoundError(2, "segment pruned after directory listing", str(path))
+                return real_stat(path, *args, **kwargs)
+
+            with mock.patch.object(Path, "stat", autospec=True, side_effect=racing_stat):
+                segments = recorder.list_segments()
+
+            self.assertEqual([segment["file"] for segment in segments], [valid.name])
+            self.assertEqual(segments[0]["size_bytes"], valid.stat().st_size)
+
     def test_get_recent_wav_combines_stored_and_memory(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             buf_dir = Path(td)
