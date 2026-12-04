@@ -172,9 +172,15 @@ def _intent_from_llm_payload(
         if not has_play_cue and not alias_matches and not has_context:
             action_str = IntentAction.UNKNOWN.value
 
-    # Enrich with local alias expansion if query is Korean
+    # Keep deterministic alias expansion ahead of the model's Korean fallback.
+    # Otherwise a non-empty but unrelated Korean search wins before the canonical title is tried.
     if query and action_str in (IntentAction.PLAY_SEARCH.value, IntentAction.QUEUE_NEXT.value):
-        for extra in expand_tidal_queries(query):
+        original_query = query
+        expanded = expand_tidal_queries(original_query)
+        if expanded and expanded[0].lower() != original_query.lower():
+            query = expanded[0]
+            expanded = [original_query, *expanded[1:]]
+        for extra in [*expanded, *fallbacks]:
             if extra.lower() != query.lower() and extra.lower() not in {f.lower() for f in fallbacks}:
                 fallbacks.append(extra)
 

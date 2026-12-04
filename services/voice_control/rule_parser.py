@@ -679,8 +679,9 @@ def parse_command(raw_text: str, context: Any | None = None) -> VoiceIntent:
 
         # Refine search_type heuristically when user didn't specify album/playlist
         if search_type == "any":
-            if extracted in GENRE_MOOD_ALIASES or any(
-                extracted.endswith(g) for g in ("재즈", "클래식", "피아노", "로파이", "팝송", "발라드", "힙합", "어쿠스틱", "보사노바")
+            if not is_classical_work(extracted) and (
+                extracted in GENRE_MOOD_ALIASES
+                or any(extracted.endswith(g) for g in ("재즈", "클래식", "피아노", "로파이", "팝송", "발라드", "힙합", "어쿠스틱", "보사노바"))
             ):
                 search_type = "playlist"
             elif extracted in ARTIST_ALIASES and not any(t in extracted for t in TRACK_ALIASES):
@@ -689,6 +690,8 @@ def parse_command(raw_text: str, context: Any | None = None) -> VoiceIntent:
                 search_type = "track"
             elif is_classical_movement_work(extracted):
                 search_type = "classical"
+            elif is_classical_work(extracted):
+                search_type = "track"
             elif re.search(r"(노래|음악)\s*(?:틀어|재생|들려)", text) and len(extracted.split()) == 1:
                 search_type = "artist"
             else:

@@ -116,6 +116,20 @@ class FakeLMSClient(LMSClient):
                         {"id": "7_iu.4.1", "name": "Through the Night", "isaudio": 1, "type": "audio"},
                     ]
                 }
+            # A Korean title search can return unrelated songs. They must not win
+            # merely because the remote catalog returned a non-empty result list.
+            if item_id == "7_쇼팽 발라드.4":
+                return {
+                    "loop_loop": [
+                        {"id": "7_wrong.4.0", "name": "Kata Mereka Ini Berlebihan", "isaudio": 1, "type": "audio"},
+                    ]
+                }
+            if item_id == "7_Chopin Ballades.4":
+                return {
+                    "loop_loop": [
+                        {"id": "7_chopin.4.0", "name": "Chopin: Ballade No. 1 in G Minor, Op. 23", "isaudio": 1, "type": "audio"},
+                    ]
+                }
             if item_id == "7_Coldplay.2":
                 return {"loop_loop": [{"id": "7_cp.2.0", "name": "Coldplay", "isaudio": 0, "hasitems": 1}]}
             if item_id == "7_cp.2.0":
@@ -220,6 +234,59 @@ class TestVoiceExecutorAndCloud(unittest.TestCase):
         self.assertEqual(intent.action, IntentAction.PLAY_SEARCH)
         self.assertEqual(intent.query, "Schubert Erlkönig")
         self.assertIn("Erlkönig", intent.all_queries())
+
+    def test_korean_chopin_ballade_uses_canonical_track_query(self) -> None:
+        intent = parse_command("쇼팽 발라드 틀어줘")
+
+        self.assertEqual(intent.action, IntentAction.PLAY_SEARCH)
+        self.assertEqual(intent.query, "Chopin Ballades")
+        self.assertEqual(intent.search_type, "track")
+        self.assertIn("쇼팽 발라드", intent.fallback_queries)
+
+        lms = FakeLMSClient()
+        result = VoiceExecutor(lms).execute(intent)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.details["matched_query"], "Chopin Ballades")
+        self.assertIn("Ballade No. 1", result.details["title"])
+        self.assertEqual(lms.played_items[-1], "item_id:7_chopin.4.0")
+
+    def test_korean_ballade_without_composer_remains_genre_playlist(self) -> None:
+        intent = parse_command("발라드 틀어줘")
+
+        self.assertEqual(intent.action, IntentAction.PLAY_SEARCH)
+        self.assertEqual(intent.search_type, "playlist")
+        self.assertNotIn("Ballades", intent.all_queries())
+
+    def test_unrelated_tidal_result_does_not_block_canonical_fallback(self) -> None:
+        intent = VoiceIntent(
+            action=IntentAction.PLAY_SEARCH,
+            raw_text="쇼팽 발라드 틀어줘",
+            query="쇼팽 발라드",
+            fallback_queries=["Chopin Ballades"],
+            search_type="track",
+        )
+        lms = FakeLMSClient()
+
+        result = VoiceExecutor(lms).execute(intent)
+
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.details["matched_query"], "Chopin Ballades")
+        self.assertIn("Ballade No. 1", result.details["title"])
+        self.assertNotIn("item_id:7_wrong.4.0", lms.played_items)
+
+    def test_llm_payload_promotes_canonical_alias_before_korean_fallback(self) -> None:
+        intent = _intent_from_llm_payload(
+            {
+                "action": "play_search",
+                "query": "쇼팽 발라드",
+                "answer": "",
+            },
+            provider="local-slm-test",
+            raw_fallback="쇼팽 발라드 틀어줘",
+        )
+
+        self.assertEqual(intent.query, "Chopin Ballades")
+        self.assertEqual(intent.fallback_queries[0], "쇼팽 발라드")
 
     def test_tidal_artist_recovery_plays_top_tracks_when_track_not_found(self) -> None:
         lms = FakeLMSClient()

@@ -691,6 +691,11 @@ class LMSClient:
                 # Prefer playable audio/playlist items when scoring
                 ranked = sorted(items, key=lambda it: _score_candidate(it, q, is_classical=is_classical_req), reverse=True)
                 best = ranked[0]
+                best_score = _score_candidate(best, q, is_classical=is_classical_req)
+                # Audio items receive a 5-point playability baseline. A non-empty
+                # catalog response with no textual match must not beat the next alias.
+                if best_score <= 5.0:
+                    continue
                 if is_classical_req and cat_name == "songs":
                     target_mvt = parse_movement_number(q) or 1
                     mvt_matches = [

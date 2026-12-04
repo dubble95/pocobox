@@ -437,6 +437,7 @@ _CLASSICAL_WORK_TERMS: tuple[tuple[str, str], ...] = (
     ("세레나데", "Serenade"),
     ("디베르티멘토", "Divertimento"),
     ("녹턴", "Nocturne"),
+    ("발라드", "Ballades"),
     ("전주곡", "Prelude"),
     ("에튀드", "Etude"),
     ("연습곡", "Etude"),
@@ -478,6 +479,9 @@ _CLASSICAL_WORK_GUARD_RE = re.compile(
     r"호두까기|트레팍|트래팍|백조의\s*호수|사계|꽃의\s*왈츠|사탕요정|하바네라|카르멘|페르\s*귄트|동물의\s*사육제)"
 )
 
+# "발라드" alone is a Korean popular-music genre; with Chopin it is a classical work title.
+_CLASSICAL_BALLADE_RE = re.compile(r"(?:쇼팽|쇼핑|chopin)\s*(?:의\s*)?발라드", re.IGNORECASE)
+
 _CLASSICAL_MOVEMENT_WORK_RE = re.compile(
     r"(?:협주곡?|콘체르토|교향곡|심포니|소나타|모음곡|[345]중주|[삼사오]중주|트리오|세레나데|디베르티멘토|"
     r"브란덴부르크|사계|골드베르크|호두까기|페르\s*귄트|동물의\s*사육제|"
@@ -494,7 +498,7 @@ def is_classical_movement_work(text: str) -> bool:
 
 def is_classical_work(text: str) -> bool:
     """Return True if text refers to a classical form, ballet, or work title."""
-    return bool(_CLASSICAL_WORK_GUARD_RE.search(text))
+    return bool(_CLASSICAL_WORK_GUARD_RE.search(text) or _CLASSICAL_BALLADE_RE.search(text))
 
 _SINO_WORK_NUM_RE = re.compile(r"(?:제\s*)?([일이삼사오육칠팔구]|십)\s*번")
 
@@ -795,7 +799,7 @@ def expand_tidal_queries(query: str) -> list[str]:
             matched_tracks.append((k, TRACK_ALIASES[k]))
             break
 
-    is_classical_work = bool(_CLASSICAL_WORK_GUARD_RE.search(q))
+    is_classical_work = bool(_CLASSICAL_WORK_GUARD_RE.search(q) or _CLASSICAL_BALLADE_RE.search(q))
     q_tokens = q.split()
     if not is_classical_work and (
         q in GENRE_MOOD_ALIASES
