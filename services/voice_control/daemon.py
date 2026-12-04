@@ -82,6 +82,8 @@ from voice_control.youtube import (  # noqa: E402
     search_youtube_videos,
 )
 
+FAVICON_SVG = (_HERE / "assets" / "favicon.svg").read_bytes()
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
@@ -2661,6 +2663,9 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
             if path == "/display/manifest.webmanifest":
                 self._send_bytes(200, DISPLAY_MANIFEST.encode("utf-8"), "application/manifest+json; charset=utf-8", head_only=True)
                 return
+            if path in ("/favicon.svg", "/favicon.ico"):
+                self._send_bytes(200, FAVICON_SVG, "image/svg+xml; charset=utf-8", head_only=True)
+                return
             if path == "/dashboard":
                 self._send_bytes(200, DASHBOARD_HTML.encode("utf-8"), "text/html; charset=utf-8", head_only=True)
                 return
@@ -2693,6 +2698,9 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
                 return
             if path == "/display/manifest.webmanifest":
                 self._send_bytes(200, DISPLAY_MANIFEST.encode("utf-8"), "application/manifest+json; charset=utf-8")
+                return
+            if path in ("/favicon.svg", "/favicon.ico"):
+                self._send_bytes(200, FAVICON_SVG, "image/svg+xml; charset=utf-8")
                 return
             if path == "/dashboard":
                 self._send_bytes(200, DASHBOARD_HTML.encode("utf-8"), "text/html; charset=utf-8")

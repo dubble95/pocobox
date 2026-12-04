@@ -48,6 +48,7 @@ scp "${REPO_DIR}/services/lms_client/lms_client.py" "${HOST}:/tmp/pocobox-deploy
 scp "${REPO_DIR}/services/usb_dac_autoplay/pocobox_dac_autoplay.py" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/tests/run_wake_regression.py" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}"/services/voice_control/*.py "${HOST}:/tmp/pocobox-deploy/voice_control/"
+scp -r "${REPO_DIR}/services/voice_control/assets" "${HOST}:/tmp/pocobox-deploy/voice_control/"
 
 # Write the remote setup script to a local temp file, then scp and execute it.
 # This avoids the quoting/escaping nightmare of passing a multi-line script
@@ -58,7 +59,7 @@ set -eu
 SRC=/tmp/pocobox-deploy
 UI_VERSION_PLACEHOLDER
 
-mkdir -p /srv/pocobox/lms/config /srv/pocobox/lms/music /srv/pocobox/lms/playlist /srv/pocobox/stt /srv/pocobox/bin/voice_control /srv/pocobox/logs/wake_clips /srv/pocobox/logs/command_clips /etc/pocobox /var/lib/pocobox /etc/NetworkManager/conf.d /etc/systemd/sleep.conf.d /etc/systemd/system/greetd.service.d /home/user/.local/share/applications
+mkdir -p /srv/pocobox/lms/config /srv/pocobox/lms/music /srv/pocobox/lms/playlist /srv/pocobox/stt /srv/pocobox/bin/voice_control/assets /srv/pocobox/logs/wake_clips /srv/pocobox/logs/command_clips /etc/pocobox /var/lib/pocobox /etc/NetworkManager/conf.d /etc/systemd/sleep.conf.d /etc/systemd/system/greetd.service.d /home/user/.local/share/applications
 chown user:user /var/lib/pocobox
 
 install -m 0644 "${SRC}/docker-compose.yml" /srv/pocobox/lms/docker-compose.yml
@@ -80,6 +81,7 @@ install -m 0755 "${SRC}/lms_client.py" /srv/pocobox/bin/lms_client.py
 install -m 0755 "${SRC}/pocobox_dac_autoplay.py" /srv/pocobox/bin/pocobox_dac_autoplay.py
 install -m 0755 "${SRC}/run_wake_regression.py" /srv/pocobox/bin/run_wake_regression.py
 install -m 0644 ${SRC}/voice_control/*.py /srv/pocobox/bin/voice_control/
+install -m 0644 ${SRC}/voice_control/assets/* /srv/pocobox/bin/voice_control/assets/
 chmod +x /srv/pocobox/bin/voice_control/daemon.py /srv/pocobox/bin/voice_control/cli.py
 
 ln -sf /srv/pocobox/bin/lms_client.py /usr/local/bin/pocobox-lms

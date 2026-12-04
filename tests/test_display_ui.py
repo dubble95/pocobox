@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest import mock
 
@@ -119,6 +120,16 @@ class DisplayUITests(unittest.TestCase):
         self.assertEqual(manifest["display"], "fullscreen")
         self.assertEqual(manifest["orientation"], "any")
         self.assertEqual(manifest["start_url"], "/display")
+        self.assertEqual(manifest["icons"][0]["src"], "/favicon.svg")
+        self.assertEqual(manifest["icons"][0]["type"], "image/svg+xml")
+
+    def test_favicon_is_linked_and_valid_svg(self) -> None:
+        favicon_path = REPO_ROOT / "services" / "voice_control" / "assets" / "favicon.svg"
+        root = ET.parse(favicon_path).getroot()
+        self.assertEqual(root.tag, "{http://www.w3.org/2000/svg}svg")
+        self.assertEqual(root.attrib.get("viewBox"), "0 0 64 64")
+        for html in (DISPLAY_HTML, DASHBOARD_HTML):
+            self.assertIn('<link rel="icon" href="/favicon.svg" type="image/svg+xml" />', html)
 
     def test_lms_now_playing_falls_back_to_remote_meta_and_current_title(self) -> None:
         client = LMSClient()

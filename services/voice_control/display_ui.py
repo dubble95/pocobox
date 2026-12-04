@@ -17,6 +17,14 @@ DISPLAY_MANIFEST = json.dumps(
         "orientation": "any",
         "background_color": "#0b0d12",
         "theme_color": "#0b0d12",
+        "icons": [
+            {
+                "src": "/favicon.svg",
+                "sizes": "any",
+                "type": "image/svg+xml",
+                "purpose": "any maskable",
+            }
+        ],
     },
     ensure_ascii=False,
 )
@@ -31,6 +39,7 @@ DISPLAY_HTML = r"""<!doctype html>
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <meta name="mobile-web-app-capable" content="yes" />
 <link rel="manifest" href="/display/manifest.webmanifest" />
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 <title>PocoBox Now Playing</title>
 <style>
   :root {
