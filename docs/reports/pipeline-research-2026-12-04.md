@@ -183,7 +183,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `fix(voice): tolerate rolling history pruning races` | 인공 레이스 100/100 예외 → 0/100, 실기기 15분 무예외 | `test_list_segments_skips_file_pruned_after_glob` (1 테스트) | 216/216 OK (skip 3) | `bd36a89` | `origin/agents/pocobox-audio-pipeline-improvements-3f55f67f` + `./scripts/deploy.sh pocobox` | `git revert bd36a89` |
 
-- 채택 후 실기기 건강 상태와 로그: `/health` 정상(`ok:true`, `ui_version:122`, `local_stt.available:true`, `aec3_active:true`, `music_playing:true`), `journalctl -u pocobox-voice` 15분간 `FileNotFoundError`/`BrokenPipeError`/`Traceback` 0건, `POCOBOX_LIVE=1` 라이브 E2E 3/3 통과.
+- 채택 후 실기기 건강 상태와 로그: `/health` 정상(`ok:true`, `ui_version:122`, `local_stt.available:true`, `aec3_enabled:true`, `lms_connected:true`), 00:35 UTC 관측에서 `music_playing:true`, `aec3_active:true`, `aec3_reduction_db:4.9`. 01:00 UTC 재관측에서는 `music_playing:false`, `aec3_active:false`였으나 서비스는 `active/running`, `NRestarts=0`, `journalctl`에서 `error/traceback/exception` 0건 — 재생 상태 변화는 사용자/재생 중단으로 보이며 이번 코드 변경과 인과 증거는 없다. 배포 후 15분간 `FileNotFoundError`/`BrokenPipeError`/`Traceback` 0건, `POCOBOX_LIVE=1` 라이브 E2E 3/3 통과.
 - 남은 회귀 또는 운영 위험: 없음(변경 범위가 `list_segments` 한 메서드, 하위호환, 기존 테스트 커버).
 - 채택 후 실패 시 복구한 내용: 해당 없음(검증 통과).
 
@@ -321,7 +321,7 @@ PY
 
 - **보고서:** `docs/reports/pipeline-research-2026-12-04.md`
 - **채택된 변경:** 1건 — 롤링 오디오 레코더 프루닝 레이스 조건 수정(`bd36a89`). 인공 경쟁 조건 100회에서 기준 100/100 예외 → 수정 0/100 예외·100/100 정상, 실기기 배포 후 15분 무예외 관측. **측정 완료**.
-- **테스트/배포 상태:** 오프라인 제품 통과(216건 OK), 실기기 라이브 벤치마크 100/100 통과, 라이브 E2E 3/3 통과. 실기기(`pocobox.local`) 접속 확인됨, 모든 측정 완료 → **측정 완료**.
+- **테스트/배포 상태:** 오프라인 제품 통과(216건 OK), 실기기 라이브 벤치마크 100/100 통과, 라이브 E2E 3/3 통과. 실기기(`pocobox.local`) 접속 확인됨, 모든 측정 완료 → **측정 완료**. 배포 직후 health는 `music_playing:true`/`aec3_active:true`, 이후 01:00 UTC 관측은 `music_playing:false`/`aec3_active:false`였으나 서비스는 정상·오류 0건(재생 중단 상태 변화로 보이며 코드 변경과 인과 증거 없음).
 - **주요 측정 결과:**
   - STT(SenseVoice): ko_next median 122.6 ms, ko_pause median 208.0 ms, en median 286.7 ms (격리 5회씩, p95 근사 n=5 생략).
   - TTS(Supertonic-3 KO/EN, 음악+연속리스너 동시 부하): ko median 4306.1 ms, en median 2311.9 ms.
