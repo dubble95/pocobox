@@ -2627,6 +2627,15 @@ def start_hw_button_watcher(controller: VoiceController) -> None:
     threading.Thread(target=_watch, daemon=True).start()
 
 
+class VoiceHTTPServer(ThreadingHTTPServer):
+    # Dashboard/display polling and SSE clients routinely disconnect
+    # mid-response; socketserver would print a traceback for each one.
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+            return
+        super().handle_error(request, client_address)
+
+
 def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
     class VoiceHTTPHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -3189,7 +3198,7 @@ def main() -> int:
     greeting_timer = threading.Timer(6.0, controller.announce_startup)
     greeting_timer.daemon = True
     greeting_timer.start()
-    server = ThreadingHTTPServer((host, port), make_handler(controller))
+    server = VoiceHTTPServer((host, port), make_handler(controller))
     log.info(
         "PocoBox Voice & Display daemon on http://%s:%d (provider=%s local_stt=%s continuous=%s wake_required=%s)",
         host,
