@@ -633,26 +633,47 @@ DISPLAY_HTML = r"""<!doctype html>
     transition: opacity 0.3s cubic-bezier(0.16, 1, 0.3, 1), transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
   }
   .yt-btn-group {
-    display: flex; align-items: center; gap: 14px;
+    display: flex; align-items: center; gap: clamp(6px, 1.8vw, 14px);
   }
   .yt-btn {
-    width: 48px; height: 48px; border-radius: 50%;
+    width: clamp(42px, 11vw, 48px); height: clamp(42px, 11vw, 48px); border-radius: 50%;
     background: rgba(255, 255, 255, 0.16); border: 1px solid rgba(255, 255, 255, 0.22);
     color: #ffffff; font-size: 20px; display: flex; align-items: center; justify-content: center;
     cursor: pointer; transition: transform 0.12s ease, background 0.15s ease;
+    flex-shrink: 0; touch-action: manipulation;
   }
   .yt-btn:active { transform: scale(0.92); }
   .yt-btn.primary {
-    width: 58px; height: 58px; font-size: 26px; background: #ffffff; color: #0b0d12;
+    width: clamp(52px, 13vw, 58px); height: clamp(52px, 13vw, 58px); font-size: 26px; background: #ffffff; color: #0b0d12;
     border: none; box-shadow: 0 4px 16px rgba(255, 255, 255, 0.35);
+  }
+  .yt-btn.mic {
+    color: #7dd3fc; background: rgba(56, 189, 248, 0.22); border-color: rgba(56, 189, 248, 0.55);
   }
   .yt-queue-badge {
     font-size: 13px; font-weight: 700; color: rgba(255, 255, 255, 0.85);
     background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.16);
-    padding: 6px 14px; border-radius: 999px;
+    padding: 6px 14px; border-radius: 999px; white-space: nowrap;
+  }
+  .yt-controls-toggle {
+    position: absolute; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 115;
+    transform: translate(-50%, 8px);
+    border: 1px solid rgba(255, 255, 255, 0.28); border-radius: 999px;
+    background: rgba(11, 13, 18, 0.82); color: #ffffff; backdrop-filter: blur(12px);
+    padding: 10px 18px; min-height: 44px; font-size: 14px; font-weight: 800;
+    cursor: pointer; opacity: 0; visibility: hidden; pointer-events: none;
+    transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s;
+    touch-action: manipulation;
   }
   .yt-ui-hidden .yt-header-bar { opacity: 0; transform: translateY(-12px); pointer-events: none; }
   .yt-ui-hidden .yt-bottom-bar { opacity: 0; transform: translateY(12px); pointer-events: none; }
+  .yt-ui-hidden .yt-controls-toggle {
+    opacity: 1; visibility: visible; pointer-events: auto; transform: translate(-50%, 0);
+  }
+  @media (max-width: 520px) {
+    .yt-bottom-bar { justify-content: center; }
+    .yt-queue-badge { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -716,12 +737,16 @@ DISPLAY_HTML = r"""<!doctype html>
 
     <div class="yt-bottom-bar" id="ytBottomBar">
       <div class="yt-btn-group">
+        <button class="yt-btn" onclick="ytVolumeBy(event, -5)" aria-label="유튜브 음량 줄이기">−</button>
         <button class="yt-btn" onclick="ytPrev(event)" aria-label="이전 영상">⏮</button>
         <button class="yt-btn primary" id="ytPlayBtn" onclick="ytToggle(event)" aria-label="재생/일시정지">⏸</button>
         <button class="yt-btn" onclick="ytNext(event)" aria-label="다음 영상">⏭</button>
+        <button class="yt-btn" onclick="ytVolumeBy(event, 5)" aria-label="유튜브 음량 높이기">+</button>
+        <button class="yt-btn mic" onclick="triggerMic(event)" aria-label="음성 명령">🎙</button>
       </div>
-      <div class="yt-queue-badge" id="ytQueueBadge">1 / 40</div>
+      <div class="yt-queue-badge" id="ytQueueBadge">🔊 100% · 1 / 40</div>
     </div>
+    <button class="yt-controls-toggle" id="ytControlsToggle" onclick="showYtControls(event)" aria-label="재생 컨트롤 보기" aria-expanded="true">⌃ 컨트롤 보기</button>
   </div>
 
   <div class="app" id="appRoot">
@@ -781,6 +806,7 @@ DISPLAY_HTML = r"""<!doctype html>
   let ytIndex = 0;
   let ytControlsTimer = null;
   let ytCategory = "all";
+  let ytVolume = 100;
 
   function loadYouTubeIframeApi() {
     if (window.YT && window.YT.Player) {
@@ -830,7 +856,7 @@ DISPLAY_HTML = r"""<!doctype html>
   function onYtReady(event) {
     try {
       if (event.target.unMute) event.target.unMute();
-      if (event.target.setVolume) event.target.setVolume(100);
+      if (event.target.setVolume) event.target.setVolume(ytVolume);
       event.target.playVideo();
     } catch (_) {}
     updateYtUi();
@@ -849,7 +875,7 @@ DISPLAY_HTML = r"""<!doctype html>
     } else if (event.data === (window.YT ? YT.PlayerState.PLAYING : 1)) {
       try {
         if (event.target.unMute) event.target.unMute();
-        if (event.target.setVolume) event.target.setVolume(100);
+        if (event.target.setVolume) event.target.setVolume(ytVolume);
       } catch (_) {}
       fetch("/youtube/control", {
         method: "POST",
@@ -903,11 +929,14 @@ DISPLAY_HTML = r"""<!doctype html>
     });
   }
 
-  function startYouTubePlayback(videos, startIndex, query) {
+  function startYouTubePlayback(videos, startIndex, query, volume) {
     startIndex = startIndex || 0;
     query = query || "kpop";
     ytQueue = videos || [];
     ytIndex = Math.max(0, Math.min(ytQueue.length - 1, startIndex));
+    if (typeof volume === "number" && isFinite(volume)) {
+      ytVolume = Math.max(0, Math.min(100, Math.round(volume)));
+    }
     ytActive = true;
 
     if (query === "classic" || query === "classical" || query === "클래식") {
@@ -935,6 +964,7 @@ DISPLAY_HTML = r"""<!doctype html>
       active: true,
       playing: true,
       index: ytIndex,
+      volume: ytVolume,
       query: ytCategory || query,
       videos: ytQueue
     });
@@ -956,35 +986,47 @@ DISPLAY_HTML = r"""<!doctype html>
     if (bEl) bEl.textContent = isClassic ? "🎻 CLASSIC" : "📺 K-POP MV";
     if (tEl) tEl.textContent = cur.title || (isClassic ? "클래식 명곡 연주" : "K-POP 뮤직비디오");
     if (sEl) sEl.textContent = cur.artist ? (cur.artist + (isClassic ? " · 명품 연주 연속 재생" : " · K-POP 연속 재생")) : "연속 재생 중";
-    if (qEl) qEl.textContent = (ytIndex + 1) + " / " + ytQueue.length;
+    if (qEl) qEl.textContent = "🔊 " + ytVolume + "% · " + (ytIndex + 1) + " / " + ytQueue.length;
+  }
+
+  function ytGoTo(index, notify, icon) {
+    if (ytQueue.length === 0) return;
+    ytIndex = ((index % ytQueue.length) + ytQueue.length) % ytQueue.length;
+    const cur = ytQueue[ytIndex];
+    if (ytPlayer && ytPlayer.loadVideoById) {
+      try { ytPlayer.loadVideoById(cur.id); } catch (_) {}
+    }
+    if (icon) showYtTapBadge(icon);
+    updateYtUi();
+    resetYtControlsTimer();
+    if (notify !== false) notifyYtControl("sync", { index: ytIndex, volume: ytVolume });
   }
 
   function ytNext(e, notify) {
     if (e) e.stopPropagation();
-    if (ytQueue.length === 0) return;
-    ytIndex = (ytIndex + 1) % ytQueue.length;
-    const cur = ytQueue[ytIndex];
-    if (ytPlayer && ytPlayer.loadVideoById) {
-      try { ytPlayer.loadVideoById(cur.id); } catch (_) {}
-    }
-    showYtTapBadge("⏭");
-    updateYtUi();
-    resetYtControlsTimer();
-    if (notify !== false) notifyYtControl("sync", { index: ytIndex });
+    ytGoTo(ytIndex + 1, notify, "⏭");
   }
 
   function ytPrev(e, notify) {
     if (e) e.stopPropagation();
-    if (ytQueue.length === 0) return;
-    ytIndex = (ytIndex - 1 + ytQueue.length) % ytQueue.length;
-    const cur = ytQueue[ytIndex];
-    if (ytPlayer && ytPlayer.loadVideoById) {
-      try { ytPlayer.loadVideoById(cur.id); } catch (_) {}
-    }
-    showYtTapBadge("⏮");
+    ytGoTo(ytIndex - 1, notify, "⏮");
+  }
+
+  function ytVolumeBy(e, delta) {
+    if (e) e.stopPropagation();
+    let current = ytVolume;
+    try {
+      if (ytPlayer && ytPlayer.getVolume) current = ytPlayer.getVolume();
+    } catch (_) {}
+    ytVolume = Math.max(0, Math.min(100, Math.round(current) + delta));
+    try {
+      if (ytPlayer && ytPlayer.setVolume) ytPlayer.setVolume(ytVolume);
+      if (ytVolume > 0 && ytPlayer && ytPlayer.unMute) ytPlayer.unMute();
+    } catch (_) {}
+    showYtTapBadge(delta > 0 ? "🔊" : (ytVolume === 0 ? "🔇" : "🔉"));
     updateYtUi();
     resetYtControlsTimer();
-    if (notify !== false) notifyYtControl("sync", { index: ytIndex });
+    notifyYtControl("sync", { volume: ytVolume });
   }
 
   function ytToggle(e) {
@@ -1028,12 +1070,22 @@ DISPLAY_HTML = r"""<!doctype html>
     }
   }
 
+  function showYtControls(e) {
+    if (e) e.stopPropagation();
+    resetYtControlsTimer();
+  }
+
   function resetYtControlsTimer() {
     clearTimeout(ytControlsTimer);
     const overlay = document.getElementById("ytOverlay");
+    const toggle = document.getElementById("ytControlsToggle");
     if (overlay) overlay.classList.remove("yt-ui-hidden");
+    if (toggle) toggle.setAttribute("aria-expanded", "true");
     ytControlsTimer = setTimeout(() => {
-      if (ytActive && overlay) overlay.classList.add("yt-ui-hidden");
+      if (ytActive && overlay) {
+        overlay.classList.add("yt-ui-hidden");
+        if (toggle) toggle.setAttribute("aria-expanded", "false");
+      }
     }, 4500);
   }
 
@@ -1326,16 +1378,18 @@ DISPLAY_HTML = r"""<!doctype html>
       } else if (ev.cmd === "play") {
         if (ytPlayer && ytPlayer.playVideo) ytPlayer.playVideo();
       } else if (ev.cmd === "next") {
-        ytNext(null, false);
+        if (typeof ev.index === "number") ytGoTo(ev.index, false, "⏭");
+        else ytNext(null, false);
       } else if (ev.cmd === "prev") {
-        ytPrev(null, false);
+        if (typeof ev.index === "number") ytGoTo(ev.index, false, "⏮");
+        else ytPrev(null, false);
       }
       return;
     }
 
     if (ev.type === "youtube_duck") {
       if (ytPlayer && ytPlayer.setVolume) {
-        ytPlayer.setVolume(ev.duck ? 15 : 100);
+        ytPlayer.setVolume(ev.duck ? Math.min(15, ytVolume) : ytVolume);
       }
       return;
     }
@@ -1587,9 +1641,9 @@ DISPLAY_HTML = r"""<!doctype html>
 
       if (s.youtube && s.youtube.active && !ytActive) {
         if (s.youtube.videos && s.youtube.videos.length > 0) {
-          startYouTubePlayback(s.youtube.videos, s.youtube.index || 0, s.youtube.query || "kpop");
+          startYouTubePlayback(s.youtube.videos, s.youtube.index || 0, s.youtube.query || "kpop", s.youtube.volume);
         } else if (s.youtube.current) {
-          startYouTubePlayback([s.youtube.current], s.youtube.index || 0, s.youtube.query || "kpop");
+          startYouTubePlayback([s.youtube.current], s.youtube.index || 0, s.youtube.query || "kpop", s.youtube.volume);
         }
       } else if (s.youtube && !s.youtube.active && ytActive) {
         closeYouTube(null, false);

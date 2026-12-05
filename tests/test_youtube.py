@@ -518,6 +518,23 @@ class TestDaemonYouTubeEndpointsAndState(unittest.TestCase):
 
         self.ctrl.youtube.stop()
 
+    def test_youtube_navigation_events_publish_absolute_queue_index(self) -> None:
+        videos = [{"id": f"vid{i}", "title": f"Song {i}"} for i in range(3)]
+        self.ctrl.youtube.load_queue(videos, query="kpop", start_index=0)
+        with mock.patch.object(self.ctrl.events, "publish") as mock_publish:
+            self.ctrl.handle_youtube_intent(VoiceIntent(action=IntentAction.NEXT))
+            self.ctrl.handle_youtube_intent(VoiceIntent(action=IntentAction.PREVIOUS))
+
+        next_event = mock_publish.call_args_list[0].args[0]
+        prev_event = mock_publish.call_args_list[1].args[0]
+        self.assertEqual(next_event["type"], "youtube_cmd")
+        self.assertEqual(next_event["cmd"], "next")
+        self.assertEqual(next_event["index"], 1)
+        self.assertEqual(prev_event["type"], "youtube_cmd")
+        self.assertEqual(prev_event["cmd"], "prev")
+        self.assertEqual(prev_event["index"], 0)
+        self.ctrl.youtube.stop()
+
     def test_youtube_cover_art_fetch_when_active(self) -> None:
         sample_videos = [
             {"id": "thumb123", "title": "Test Title", "thumbnail": "https://i.ytimg.com/vi/thumb123/hqdefault.jpg"},

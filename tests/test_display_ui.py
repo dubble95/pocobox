@@ -97,6 +97,17 @@ class DisplayUITests(unittest.TestCase):
         self.assertIn("layout-landscape", DISPLAY_HTML)
         self.assertIn("rotateDisplay", DISPLAY_HTML)
 
+    def test_youtube_overlay_has_recallable_full_playback_controls(self) -> None:
+        self.assertIn('class="yt-controls-toggle"', DISPLAY_HTML)
+        self.assertIn('.yt-ui-hidden .yt-controls-toggle', DISPLAY_HTML)
+        self.assertIn('function showYtControls(e)', DISPLAY_HTML)
+        self.assertIn('onclick="showYtControls(event)"', DISPLAY_HTML)
+        for action in ('ytPrev(event)', 'ytToggle(event)', 'ytNext(event)', 'ytVolumeBy(event, -5)', 'ytVolumeBy(event, 5)', 'triggerMic(event)'):
+            self.assertIn(f'onclick="{action}"', DISPLAY_HTML)
+        self.assertIn('function ytGoTo(index, notify, icon)', DISPLAY_HTML)
+        self.assertIn('ytGoTo(ev.index, false', DISPLAY_HTML)
+        self.assertIn('Math.min(15, ytVolume) : ytVolume', DISPLAY_HTML)
+
     def test_kiosk_touch_and_udev_rules(self) -> None:
         kiosk_sh = (REPO_ROOT / "infra" / "display" / "pocobox-kiosk-start.sh").read_text(encoding="utf-8")
         self.assertIn('user_pref("dom.w3c_touch_events.enabled", 1);', kiosk_sh)

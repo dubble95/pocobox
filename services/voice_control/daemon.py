@@ -2274,7 +2274,7 @@ class VoiceController:
             if dry_run:
                 return ExecutionResult(ok=True, action=act, message="유튜브 다음 영상 확인(dry-run)")
             nxt = self.youtube.next_video()
-            self.events.publish({"type": "youtube_cmd", "cmd": "next", "ts": time.time()})
+            self.events.publish({"type": "youtube_cmd", "cmd": "next", "index": self.youtube.index, "ts": time.time()})
             title = nxt.get("title", "다음 영상") if nxt else "다음 영상"
             return ExecutionResult(ok=True, action=act, message=f"다음 영상 '{title}'으로 넘어갑니다.")
 
@@ -2282,7 +2282,7 @@ class VoiceController:
             if dry_run:
                 return ExecutionResult(ok=True, action=act, message="유튜브 이전 영상 확인(dry-run)")
             prv = self.youtube.prev_video()
-            self.events.publish({"type": "youtube_cmd", "cmd": "prev", "ts": time.time()})
+            self.events.publish({"type": "youtube_cmd", "cmd": "prev", "index": self.youtube.index, "ts": time.time()})
             title = prv.get("title", "이전 영상") if prv else "이전 영상"
             return ExecutionResult(ok=True, action=act, message=f"이전 영상 '{title}'으로 돌아갑니다.")
 
@@ -2995,6 +2995,11 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
                         controller.youtube.active = bool(data["active"])
                     if "playing" in data:
                         controller.youtube.set_playing(bool(data["playing"]))
+                    if "volume" in data:
+                        try:
+                            controller.youtube.volume = max(0, min(100, int(data["volume"])))
+                        except (TypeError, ValueError):
+                            pass
                     idx = data.get("index")
                     if idx is not None:
                         try:
