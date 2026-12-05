@@ -282,15 +282,30 @@ class BackgroundVerifier:
                         music_playing=bool(meta.get("music_playing", False)),
                         verified_at=round(now, 3),
                     )
-                log.warning(
-                    "Verification mismatch for %s: recorded=%s(ok=%s) re=%s(ok=%s, conf=%.2f)",
-                    stem,
-                    recorded_action,
-                    recorded_ok,
-                    re_action,
-                    re_ok,
-                    re_confidence,
-                )
+                if not recorded_ok and not re_ok:
+                    # Both sides failed (e.g. ignored_speech vs unknown): the
+                    # label difference is not actionable and cannot produce a
+                    # correction, so keep it observable at DEBUG instead of
+                    # spamming WARNING.
+                    log.debug(
+                        "Verification mismatch for %s: recorded=%s(ok=%s) re=%s(ok=%s, conf=%.2f)",
+                        stem,
+                        recorded_action,
+                        recorded_ok,
+                        re_action,
+                        re_ok,
+                        re_confidence,
+                    )
+                else:
+                    log.warning(
+                        "Verification mismatch for %s: recorded=%s(ok=%s) re=%s(ok=%s, conf=%.2f)",
+                        stem,
+                        recorded_action,
+                        recorded_ok,
+                        re_action,
+                        re_ok,
+                        re_confidence,
+                    )
 
             scanned += 1
 
