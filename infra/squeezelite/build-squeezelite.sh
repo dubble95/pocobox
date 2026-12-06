@@ -2,9 +2,15 @@
 set -eu
 
 BUILD_DIR="/tmp/squeezelite-build"
+# 2.0.0-1612: the build currently deployed and verified on POCO F1 (aarch64 ALSA).
+# Pin it so a redeploy cannot silently pick up unreviewed upstream HEAD changes.
+SQUEEZELITE_COMMIT="cc7ee7c0d00bd2aa691a574a7d429d5cd13c858b"
 rm -rf "${BUILD_DIR}"
-git clone --depth 1 https://github.com/ralph-irving/squeezelite.git "${BUILD_DIR}"
+git init -q "${BUILD_DIR}"
 cd "${BUILD_DIR}"
+git remote add origin https://github.com/ralph-irving/squeezelite.git
+git fetch --depth 1 origin "${SQUEEZELITE_COMMIT}"
+git checkout --detach FETCH_HEAD
 
 # Build with ALSA backend (supports BOTH bit-perfect hw:CARD=<USB_DAC> AND -o pulse via alsa-plugins-pulse),
 # plus DSD, SoXR resampling, Opus, SSL/HTTPS streaming (for TIDAL), and VISEXPORT (-v) for decoupled AEC3 reference tap
