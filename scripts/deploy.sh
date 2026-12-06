@@ -172,6 +172,37 @@ if [ -f /srv/pocobox/models/qwen2.5-0.5b-instruct-q4_k_m.gguf ] && command -v ll
   systemctl enable --now pocobox-llama.service || echo WARN_pocobox_llama_start_skipped
 fi
 
+# TIDAL plugin integrity guard: after a power loss during an LMS plugin update
+# (observed 2026-12-06) every TIDAL .pm file was 0 bytes and all TIDAL JSON-RPC
+# commands closed the connection without a response, so voice/TIDAL playback was
+# dead while LMS itself looked healthy. Restore the pinned official release and
+# keep the user's plugin prefs (which live in /config/prefs, not this directory).
+TIDAL_PLUGIN_DIR=/srv/pocobox/lms/config/cache/InstalledPlugins/Plugins/TIDAL
+TIDAL_PLUGIN_VERSION=1.10.0
+TIDAL_PLUGIN_SHA256=c9c3ff245f6c671ed4e730274773e8de237c934ec014d5f5169aabde7efce7e8
+if [ -d "${TIDAL_PLUGIN_DIR}" ] && { [ ! -s "${TIDAL_PLUGIN_DIR}/Plugin.pm" ] || find "${TIDAL_PLUGIN_DIR}" -name '*.pm' -size 0 | grep -q .; }; then
+  echo "==> Repairing zero-byte TIDAL plugin files (pinned ${TIDAL_PLUGIN_VERSION})"
+  TIDAL_TMP="$(mktemp -d)"
+  if curl -fsSL --connect-timeout 10 --max-time 120 \
+      "https://github.com/michaelherger/lms-plugin-tidal/releases/download/${TIDAL_PLUGIN_VERSION}/TIDAL.zip" \
+      -o "${TIDAL_TMP}/TIDAL.zip" \
+      && echo "${TIDAL_PLUGIN_SHA256}  ${TIDAL_TMP}/TIDAL.zip" | sha256sum -c - >/dev/null; then
+    unzip -q "${TIDAL_TMP}/TIDAL.zip" -d "${TIDAL_TMP}/extract"
+    rm -rf "${TIDAL_PLUGIN_DIR}.broken"
+    mv "${TIDAL_PLUGIN_DIR}" "${TIDAL_PLUGIN_DIR}.broken"
+    mkdir -p "${TIDAL_PLUGIN_DIR}"
+    cp -R "${TIDAL_TMP}/extract/." "${TIDAL_PLUGIN_DIR}/"
+    if command -v docker >/dev/null 2>&1 && docker inspect pocobox-lms >/dev/null 2>&1; then
+      docker exec pocobox-lms chown -R squeezeboxserver:users /config/cache/InstalledPlugins/Plugins/TIDAL || true
+      docker restart pocobox-lms >/dev/null || true
+    fi
+    echo "==> TIDAL plugin restored to ${TIDAL_PLUGIN_VERSION}"
+  else
+    echo "WARN_tidal_plugin_repair_download_failed (keeping existing files)"
+  fi
+  rm -rf "${TIDAL_TMP}"
+fi
+
 rm -rf "${SRC}"
 
 if ! command -v wlr-randr >/dev/null 2>&1 && command -v apk >/dev/null 2>&1; then
