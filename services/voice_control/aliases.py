@@ -534,6 +534,8 @@ TRACK_ALIASES: dict[str, list[str]] = {
     "옐로우": ["Yellow"],
     "비바 라 비다": ["Viva La Vida"],
     "보헤미안 랩소디": ["Bohemian Rhapsody"],
+    "오페라의 유령": ["The Phantom of the Opera", "오페라의 유령"],
+    "오페라 유령": ["The Phantom of the Opera", "오페라의 유령"],
     "크립": ["Creep"],
     "예스터데이": ["Yesterday"],
     "렛 잇 비": ["Let It Be"],

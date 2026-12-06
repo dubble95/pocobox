@@ -109,6 +109,15 @@ class FakeLMSClient(LMSClient):
             # Simulate Korean combined query returning 0 hits while English query succeeds!
             if item_id == "7_아이유 밤편지.4":
                 return {"loop_loop": []}
+            # Live TIDAL rejects the Korean musical title but matches the canonical English title.
+            if item_id in ("7_오페라 유령.4", "7_오페라의 유령.4"):
+                return {"loop_loop": []}
+            if item_id == "7_The Phantom of the Opera.4":
+                return {
+                    "loop_loop": [
+                        {"id": "7_phantom.4.0", "name": "The Phantom Of The Opera", "isaudio": 1, "type": "audio"},
+                    ]
+                }
             if item_id == "7_IU Through the Night.4":
                 return {
                     "loop_loop": [
@@ -249,6 +258,22 @@ class TestVoiceExecutorAndCloud(unittest.TestCase):
         self.assertEqual(result.details["matched_query"], "Chopin Ballades")
         self.assertIn("Ballade No. 1", result.details["title"])
         self.assertEqual(lms.played_items[-1], "item_id:7_chopin.4.0")
+
+    def test_korean_phantom_of_the_opera_uses_canonical_tidal_query(self) -> None:
+        intent = parse_command("오페라의 유령 틀어줘")
+
+        self.assertEqual(intent.action, IntentAction.PLAY_SEARCH)
+        self.assertEqual(intent.query, "The Phantom of the Opera")
+        self.assertEqual(intent.search_type, "track")
+        self.assertEqual(intent.display_query, "오페라의 유령")
+        self.assertIn("오페라의 유령", intent.fallback_queries)
+
+        lms = FakeLMSClient()
+        result = VoiceExecutor(lms).execute(intent)
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.details["matched_query"], "The Phantom of the Opera")
+        self.assertEqual(result.details["title"], "The Phantom Of The Opera")
+        self.assertEqual(lms.played_items[-1], "item_id:7_phantom.4.0")
 
     def test_korean_ballade_without_composer_remains_genre_playlist(self) -> None:
         intent = parse_command("발라드 틀어줘")
