@@ -50,6 +50,21 @@ class TestKoreanAdaptiveLearner(unittest.TestCase):
         self.assertEqual(self.learner.record_correction("쇼핑 녹턴", "쇼팽 녹턴"), "active")
         self.assertEqual(self.learner.apply("쇼핑 녹턴 틀어줘"), "쇼팽 녹턴 틀어줘")
 
+    def test_apply_does_not_rewrite_longer_korean_words(self) -> None:
+        self.learner.record_correction("쇼핑", "쇼팽")
+        self.learner.record_correction("쇼핑", "쇼팽")
+
+        self.assertEqual(self.learner.apply("쇼핑몰 틀어줘"), "쇼핑몰 틀어줘")
+        self.assertEqual(self.learner.apply("쇼핑왕 틀어줘"), "쇼핑왕 틀어줘")
+
+    def test_apply_allows_korean_particles(self) -> None:
+        self.learner.record_correction("쇼핑", "쇼팽")
+        self.learner.record_correction("쇼핑", "쇼팽")
+
+        self.assertEqual(self.learner.apply("쇼핑 녹턴 틀어줘"), "쇼팽 녹턴 틀어줘")
+        self.assertEqual(self.learner.apply("쇼핑의 녹턴 틀어줘"), "쇼팽의 녹턴 틀어줘")
+        self.assertEqual(self.learner.apply("쇼핑을 틀어줘"), "쇼팽을 틀어줘")
+
     def test_different_song_change_is_not_learned(self) -> None:
         self.assertEqual(self.learner.record_correction("아이유 좋은날", "아이유 밤편지"), "rejected")
         self.assertEqual(self.learner.apply("아이유 좋은날 틀어줘"), "아이유 좋은날 틀어줘")

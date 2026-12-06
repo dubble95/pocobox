@@ -24,6 +24,21 @@ log = logging.getLogger("pocobox-voice.adaptive_learning")
 DEFAULT_LEARNING_PATH = "/srv/pocobox/learning/korean_corrections.json"
 _SCHEMA_VERSION = 1
 _MAX_PHRASE_CHARS = 80
+_KOREAN_PARTICLES = (
+    "에서", "에게", "한테", "으로", "부터", "까지", "처럼", "같이", "보다",
+    "이나", "이든", "이라도", "라도", "조차", "마저", "밖에", "마다",
+    "은", "는", "이", "가", "을", "를", "의", "에", "께", "로", "와", "과",
+    "도", "만", "나", "든", "들",
+)
+_PARTICLE_BOUNDARY = "|".join(re.escape(particle) for particle in _KOREAN_PARTICLES)
+
+
+def _correction_pattern(source: str) -> re.Pattern[str]:
+    # Match whole phrases, while allowing attached Korean particles after them.
+    return re.compile(
+        rf"(?<!\w){re.escape(source)}(?=$|[^\w]|(?:{_PARTICLE_BOUNDARY})(?=$|[^\w]))",
+        re.IGNORECASE,
+    )
 
 
 def _clean_phrase(text: str) -> str:
@@ -194,7 +209,7 @@ class KoreanAdaptiveLearner:
             entries = sorted(self._active.values(), key=lambda item: len(item["source"]), reverse=True)
             applied = False
             for item in entries:
-                pattern = re.compile(re.escape(item["source"]), re.IGNORECASE)
+                pattern = _correction_pattern(item["source"])
                 if pattern.search(result):
                     result = pattern.sub(item["target"], result)
                     applied = True
