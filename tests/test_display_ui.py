@@ -112,6 +112,12 @@ class DisplayUITests(unittest.TestCase):
         kiosk_sh = (REPO_ROOT / "infra" / "display" / "pocobox-kiosk-start.sh").read_text(encoding="utf-8")
         self.assertIn('user_pref("dom.w3c_touch_events.enabled", 1);', kiosk_sh)
         self.assertIn('libpocobox_cage_touch.so', kiosk_sh)
+        # Crash recovery must not leave the kiosk stuck on a safe-mode dialog
+        # or a dead compositor after an unexpected Firefox exit.
+        self.assertIn('user_pref("toolkit.startup.max_resumed_crashes", -1);', kiosk_sh)
+        self.assertIn('user_pref("browser.sessionstore.resume_from_crash", false);', kiosk_sh)
+        self.assertIn('while true; do', kiosk_sh)
+        self.assertIn('restarting in 2s', kiosk_sh)
 
         cage_touch_c = REPO_ROOT / "infra" / "display" / "pocobox_cage_touch.c"
         self.assertTrue(cage_touch_c.exists())

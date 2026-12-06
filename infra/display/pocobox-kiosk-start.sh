@@ -19,6 +19,7 @@ user_pref("full-screen-api.warning.timeout", 0);
 user_pref("full-screen-api.transition-duration.enter", "0 0");
 user_pref("full-screen-api.transition-duration.leave", "0 0");
 user_pref("browser.sessionstore.resume_from_crash", false);
+user_pref("toolkit.startup.max_resumed_crashes", -1);
 user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("toolkit.telemetry.enabled", false);
 user_pref("datareporting.healthreport.uploadEnabled", false);
@@ -62,4 +63,10 @@ if [ -f /usr/local/lib/libpocobox_cage_touch.so ]; then
   export LD_PRELOAD="/usr/local/lib/libpocobox_cage_touch.so${LD_PRELOAD:+:$LD_PRELOAD}"
 fi
 
-exec cage -s -- firefox-esr --kiosk --no-remote --profile "${PROFILE_DIR}" "${URL}"
+# Keep the kiosk session alive across Firefox crashes: cage exits with its child,
+# so relaunch both instead of leaving the display on a black/crash-recovery screen.
+while true; do
+  cage -s -- firefox-esr --kiosk --no-remote --profile "${PROFILE_DIR}" "${URL}" || true
+  echo "pocobox-kiosk: Firefox exited; restarting in 2s" >&2
+  sleep 2
+done
