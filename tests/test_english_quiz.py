@@ -623,6 +623,50 @@ class TestEnglishQuizDaemonIntegration(unittest.TestCase):
             self.assertNotIn(q.id, builtin_ids)
             self.assertTrue(q.id.startswith("inf_") or q.id.startswith("gen_"))
 
+    def test_repeated_llm_question_is_replaced_with_random_question(self) -> None:
+        ctrl, _ = self._make_controller()
+        ctrl.interpreter.gemini_api_key = "test-key"
+        raw_question = {
+            "kind": "story_quiz",
+            "category": "animals",
+            "english_text": "I have a long nose and large gray ears. What animal am I?",
+            "korean_meaning": "Elephant (코끼리)",
+            "accepted_answers": ["elephant", "코끼리"],
+            "hint_ko": "긴 코를 가진 동물이에요.",
+            "explanation_ko": "정답은 코끼리예요.",
+        }
+
+        with mock.patch.dict(os.environ, {"QUIZ_USE_LLM_GENERATION": "1"}), \
+             mock.patch.object(ctrl.interpreter, "generate_kids_quiz_questions", return_value=[raw_question]):
+            first = ctrl._maybe_generate_custom_quiz_questions(topic="all", count=1)
+            self.assertEqual(first[0].english_text, raw_question["english_text"])
+            ctrl.quiz.start(topic="all", count=1, custom_questions=first)
+
+            second = ctrl._maybe_generate_custom_quiz_questions(topic="all", count=1)
+
+        self.assertEqual(len(second), 1)
+        self.assertNotEqual(second[0].english_text, raw_question["english_text"])
+        self.assertTrue(second[0].id.startswith("inf_"))
+
+    def test_session_rejects_repeated_custom_question(self) -> None:
+        session = EnglishQuizSession(rng=random.Random(42))
+        question = QuizQuestion(
+            id="repeat-me",
+            category="animals",
+            kind="story_quiz",
+            english_text="I have a long nose and large gray ears. What animal am I?",
+            korean_meaning="Elephant (코끼리)",
+            accepted_answers=("elephant", "코끼리"),
+            hint_ko="긴 코를 가진 동물이에요.",
+            explanation_ko="정답은 코끼리예요.",
+        )
+        session.start(topic="all", count=1, custom_questions=[question])
+        session.start(topic="all", count=1, custom_questions=[question])
+
+        self.assertEqual(len(session.questions), 1)
+        self.assertNotEqual(session.questions[0].english_text, question.english_text)
+        self.assertTrue(session.questions[0].id.startswith("inf_"))
+
 
 if __name__ == "__main__":
     unittest.main()

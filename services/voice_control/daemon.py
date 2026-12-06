@@ -847,6 +847,7 @@ class VoiceController:
     def _maybe_generate_custom_quiz_questions(self, topic: str, count: int) -> list[Any] | None:
         want_llm = _env_bool("QUIZ_USE_LLM_GENERATION", True)
         recent_en = self.quiz.recent_english_texts()
+        recent_keys = {text.strip().lower() for text in recent_en}
         llm_results: list[Any] = []
         if want_llm and (self.interpreter.gemini_api_key or self.interpreter.openai_api_key):
             try:
@@ -855,11 +856,17 @@ class VoiceController:
                     count=count,
                     exclude_english=recent_en,
                 )
-                llm_results = [
-                    q
-                    for i, item in enumerate(raw_list)
-                    if isinstance(item, dict) and (q := question_from_dict(item, i)) is not None
-                ]
+                for i, item in enumerate(raw_list):
+                    if not isinstance(item, dict):
+                        continue
+                    q = question_from_dict(item, i)
+                    if q is None:
+                        continue
+                    key = q.english_text.strip().lower()
+                    if not key or key in recent_keys:
+                        continue
+                    recent_keys.add(key)
+                    llm_results.append(q)
             except Exception as exc:
                 log.warning("LLM dynamic quiz generation failed; falling back to procedural generator: %s", exc)
 

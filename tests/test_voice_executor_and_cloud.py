@@ -594,6 +594,23 @@ class TestVoiceExecutorAndCloud(unittest.TestCase):
         self.assertEqual(intent.provider, "gemini-audio")
         self.assertIn("블루밍", intent.fallback_queries)
 
+    def test_quiz_generation_uses_fresh_variation_seed(self) -> None:
+        interp = HybridVoiceInterpreter(provider="gemini", gemini_api_key="test-key")
+        fake_response = {"candidates": [{"content": {"parts": [{"text": '{"questions": []}'}]}}]}
+        prompts: list[str] = []
+
+        def capture_prompt(_url: str, payload: dict, **_kwargs: object) -> dict:
+            prompts.append(payload["contents"][0]["parts"][0]["text"])
+            return fake_response
+
+        with patch.object(interp, "_http_json", side_effect=capture_prompt):
+            interp.generate_kids_quiz_questions(topic="all", count=3)
+            interp.generate_kids_quiz_questions(topic="all", count=3)
+
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("Variation seed:", prompts[0])
+        self.assertNotEqual(prompts[0], prompts[1])
+
     def test_openai_stt_uses_fast_rule_path(self) -> None:
         interp = HybridVoiceInterpreter(provider="openai", openai_api_key="test-key")
         with patch.object(interp, "_openai_transcribe", return_value="다음 곡"), \

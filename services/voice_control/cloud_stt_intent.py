@@ -1233,10 +1233,12 @@ class HybridVoiceInterpreter:
         if not (self.gemini_api_key or self.openai_api_key):
             return []
         excluded = ", ".join((exclude_english or [])[:25]) or "none"
+        variation_seed = uuid.uuid4().hex[:12]
         prompt = (
             f"You are a creative English listening quiz creator for Korean elementary/beginner learners (CEFR A1-A2).\n"
             f"Generate {count} unique, engaging listening quiz questions.\n"
             f"Topic: {topic}\n"
+            f"Variation seed: {variation_seed}. Use it to vary characters, places, objects, and situations; avoid defaulting to the same common examples.\n"
             f"Already used questions to NEVER repeat: {excluded}\n"
             "Requirements for EACH question:\n"
             "1. 'kind': 'story_quiz'\n"

@@ -2255,11 +2255,12 @@ class EnglishQuizSession:
     def _select_questions(self, topic: str, count: int, custom_questions: list[QuizQuestion] | None = None) -> list[QuizQuestion]:
         selected: list[QuizQuestion] = []
         seen_en: set[str] = set()
+        recent_en = {text.strip().lower() for text in self.recent_english_texts()}
 
         if custom_questions:
             for q in custom_questions:
                 key = q.english_text.strip().lower()
-                if key and key not in seen_en:
+                if key and key not in seen_en and key not in recent_en:
                     seen_en.add(key)
                     selected.append(q)
                     if len(selected) >= count:
@@ -2271,7 +2272,7 @@ class EnglishQuizSession:
 
         # Use infinite dynamic question generation by default (never depends on static question bank)
         if self.use_infinite_generation:
-            exclude = set(seen_en) | {t.strip().lower() for t in self.recent_english_texts()}
+            exclude = set(seen_en) | recent_en
             inf_qs = generate_infinite_quiz_questions(
                 topic=topic,
                 count=needed,
