@@ -131,6 +131,7 @@ class BackgroundVerifier:
 
     def _should_record_correction(
         self,
+        recorded_action: str,
         recorded_transcript: str,
         re_transcript: str,
         re_confidence: float,
@@ -138,6 +139,8 @@ class BackgroundVerifier:
         recorded_ok: bool,
     ) -> bool:
         """Decide whether a mismatch warrants recording an ASR correction."""
+        if recorded_action == "ignored_speech":
+            return False
         if not re_ok or re_confidence < MIN_REINTERP_CONFIDENCE:
             return False
         if not recorded_transcript or not re_transcript:
@@ -253,7 +256,7 @@ class BackgroundVerifier:
 
                 # Record correction for feedback loop when re-interpretation is confident
                 if self._should_record_correction(
-                    recorded_transcript, re_transcript, re_confidence, re_ok, recorded_ok
+                    recorded_action, recorded_transcript, re_transcript, re_confidence, re_ok, recorded_ok
                 ):
                     status = self.learner.record_correction(recorded_transcript, re_transcript)
                     if status in ("active", "pending"):

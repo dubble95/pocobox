@@ -129,6 +129,43 @@ class TestBackgroundVerifierMismatchLogging(unittest.TestCase):
 
         self.assertTrue(any("Verification mismatch" in line for line in captured.output))
 
+    def test_ignored_speech_reclassification_cannot_learn_correction(self) -> None:
+        self._write_clip(
+            "clip06",
+            {"action": "ignored_speech", "ok": False, "transcript": "쇼핑 녹턴 틀어줘"},
+        )
+        self.interpreter.interpret_audio.return_value = _make_intent(
+            IntentAction.PLAY_SEARCH,
+            raw_text="쇼팽 녹턴 틀어줘",
+            confidence=0.99,
+        )
+        verifier = self._make_verifier()
+
+        with self.assertLogs("pocobox-voice.bg-verifier", level="WARNING"):
+            result = verifier.scan_once()
+
+        self.assertEqual(result["mismatches"], 1)
+        self.assertEqual(result["corrections_recorded"], 0)
+        self.assertEqual(verifier.learner.stats()["pending_rules"], 0)
+        self.assertEqual(verifier.learner.stats()["active_rules"], 0)
+
+    def test_ignored_speech_reclassification_keeps_mismatch_telemetry(self) -> None:
+        self._write_clip(
+            "clip07",
+            {"action": "ignored_speech", "ok": False, "transcript": "쇼핑 녹턴 틀어줘"},
+        )
+        self.interpreter.interpret_audio.return_value = _make_intent(
+            IntentAction.PLAY_SEARCH,
+            raw_text="쇼팽 녹턴 틀어줘",
+            confidence=0.99,
+        )
+        verifier = self._make_verifier()
+
+        verifier.scan_once()
+
+        events = [e for e, _ in self.telemetry.events if e == "command_verification_mismatch"]
+        self.assertEqual(len(events), 1, "mismatch telemetry must remain observable")
+
     def test_label_mismatch_while_ok_still_warning(self) -> None:
         self._write_clip("clip05", {"action": "pause", "ok": True, "transcript": "일시정지해줘"})
         self.interpreter.interpret_audio.return_value = _make_intent(
