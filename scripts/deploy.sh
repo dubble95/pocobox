@@ -59,6 +59,14 @@ set -eu
 SRC=/tmp/pocobox-deploy
 UI_VERSION_PLACEHOLDER
 
+# Reject malformed configuration before replacing any installed files or
+# restarting services. These checks only read the staged deployment inputs.
+if command -v docker >/dev/null 2>&1; then
+  docker compose -f "${SRC}/docker-compose.yml" config -q
+  docker compose -f "${SRC}/stt/docker-compose.yml" config -q
+fi
+systemd-analyze verify "${SRC}"/pocobox-*.service "${SRC}/pocobox-daily-quiz.timer"
+
 mkdir -p /srv/pocobox/lms/config /srv/pocobox/lms/music /srv/pocobox/lms/playlist /srv/pocobox/stt /srv/pocobox/bin/voice_control/assets /srv/pocobox/logs/wake_clips /srv/pocobox/logs/command_clips /etc/pocobox /var/lib/pocobox /etc/NetworkManager/conf.d /etc/systemd/sleep.conf.d /etc/systemd/system/greetd.service.d /home/user/.local/share/applications
 chown user:user /var/lib/pocobox
 
