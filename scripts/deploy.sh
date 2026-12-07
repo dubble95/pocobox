@@ -122,10 +122,11 @@ else
     echo "POCOBOX_UI_VERSION=${UI_VERSION}" >> /etc/pocobox/voice.env
 fi
 
-# Low-battery safe shutdown: the aging battery can sag fast, so trigger the
-# clean upower PowerOff at 15% (upstream default 3%) with warning thresholds above it.
+# Keep early low-battery warnings, but use the upstream 3% emergency threshold.
+# A 15% action threshold repeatedly powered off the device while it was charging
+# through 12-15%, preventing the battery from recovering across reboots.
 if [ -f /etc/UPower/UPower.conf ]; then
-    sed -i -E 's/^#?PercentageLow=.*/PercentageLow=25/; s/^#?PercentageCritical=.*/PercentageCritical=20/; s/^#?PercentageAction=.*/PercentageAction=15/' /etc/UPower/UPower.conf
+    sed -i -E 's/^#?PercentageLow=.*/PercentageLow=25/; s/^#?PercentageCritical=.*/PercentageCritical=20/; s/^#?PercentageAction=.*/PercentageAction=3/' /etc/UPower/UPower.conf
     systemctl try-restart upower.service 2>/dev/null || true
 fi
 install -m 0644 "${SRC}/greetd-kiosk.toml" /etc/pocobox/greetd-kiosk.toml
