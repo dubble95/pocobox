@@ -4,6 +4,7 @@ PocoBox의 완료된 작업 기록입니다.
 
 ## 2026-12-07
 
+- [x] [완료 2026-12-07] TODO-2026-12-06 (V00) 배포 후 반복 재부팅 원인 규명 및 안정화 — 이전 7개 부팅 저널에서 매번 `upowerd`가 `PowerOff`를 요청한 정상 종료임을 확인했고, 커널 panic·watchdog·failed unit은 원인이 아니었다. UPower 충전 이력상 부팅 때마다 0% unknown 초기값 뒤 실제 배터리가 12~15% charging으로 회복했으나 사용자 정의 `PercentageAction=15`가 전원 차단을 유발했고, 16%에 도달한 마지막 부팅은 19시간 이상 안정적으로 동작했다. 긴급 차단 임계값만 상위 배포 기본값 3%로 낮추고 25%/20% 경고와 `CriticalPowerAction=PowerOff`는 유지. 오프라인 239건 OK(skip 3), 커밋 `2457175` 푸시·배포 완료. 배포 후 boot ID 불변, `/health` 정상, failed unit 0건, 라이브 E2E 3/3 통과.
 - [x] [완료 2026-12-07] 배포 전 정적 구성 검사 추가 — 설치 파일 교체나 서비스 재시작보다 먼저 staged LMS/STT Compose 파일에 `docker compose config -q`, PocoBox service/timer에 `systemd-analyze verify`를 실행해 잘못된 배포 입력을 조기에 거부하도록 개선. 실기기 임시 디렉터리에서 두 Compose와 9개 unit 검사를 통과했고, `bash -n`, 오프라인 239건 OK(skip 3), 의도 벤치마크 169/169를 확인. 커밋 `407eb13` 푸시 완료. 런타임 코드·기기 설치 파일은 변경하지 않았으며, 기존 V00 원인 미규명으로 전체 배포는 생략.
 
 ## 2026-12-06
