@@ -2,6 +2,10 @@
 
 PocoBox의 완료된 작업 기록입니다.
 
+## 2026-12-07
+
+- [x] [완료 2026-12-07] 배포 전 정적 구성 검사 추가 — 설치 파일 교체나 서비스 재시작보다 먼저 staged LMS/STT Compose 파일에 `docker compose config -q`, PocoBox service/timer에 `systemd-analyze verify`를 실행해 잘못된 배포 입력을 조기에 거부하도록 개선. 실기기 임시 디렉터리에서 두 Compose와 9개 unit 검사를 통과했고, `bash -n`, 오프라인 239건 OK(skip 3), 의도 벤치마크 169/169를 확인. 커밋 `407eb13` 푸시 완료. 런타임 코드·기기 설치 파일은 변경하지 않았으며, 기존 V00 원인 미규명으로 전체 배포는 생략.
+
 ## 2026-12-06
 
 - [x] [완료 2026-12-06] **재생 화면이 안 뜨고 재생이 안 되던 문제 해결.** (1) 사용자가 본 "Firefox가 의도치 않게 종료되었다" 팝업은 반복 재부팅 후 Firefox가 크래시 복구(safe-mode) 상태로 올라온 것이었고, Firefox가 죽으면 `cage`도 함께 종료돼 키오스크가 검은 화면에서 멈추는 구조였다. `infra/display/pocobox-kiosk-start.sh`에 `toolkit.startup.max_resumed_crashes=-1`(크래시 복구 팝업 비활성)과 Firefox 종료 시 2초 후 자동 재시작 루프를 추가해 재발을 방지(커밋 `6a88e91`). (2) YouTube 재생을 위해 Squeezelite가 정지된 뒤로 LMS 플레이어가 사라져 있었고, 더 근본적으로는 LMS 플러그인 자동 업데이트 중 비정상 전원 차단으로 **TIDAL 플러그인 `.pm` 파일 전체가 0바이트**가 되어 `tidal items/search` 요청 시 LMS가 응답 없이 연결을 닫는 상태였다(`Remote end closed connection without response`). 공식 **TIDAL 1.10.0** 패키지로 복원(인증/prefs는 `/config/prefs`에 있어 유지)해 `tidal items` HTTP 200, `쇼팽 녹턴` 실재생·Now Playing 표시·AEC3(5.5dB)·YouTube 재생→종료 후 Squeezelite 복귀를 실기기 확인. 동일 손상 재발 시 자동 복구하는 무결성 가드를 `scripts/deploy.sh`에 추가(sha256 고정 다운로드). 라이브 E2E 3/3, 오프라인 239건 OK(skip 3).
