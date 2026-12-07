@@ -1,6 +1,5 @@
 # TODO
 
-- [ ] TODO-2026-12-07 (V08) Firefox ESR 153.7.0 → 153.8.0 보안 패치 실기기 검증 — 실기기 설치본은 `firefox-esr-153.7.0-r0`이고 공식 최신 ESR은 153.8.0(2026-11-24)이다. [Firefox 153.8.0 릴리스 노트](https://www.firefox.com/en-US/firefox/153.8.0/releasenotes/)와 [MFSA2026-133](https://www.mozilla.org/security/advisories/mfsa2026-133/)은 high 등급의 권한 상승·sandbox escape·use-after-free 수정을 포함한다. **V00 재부팅 원인 규명 전에는 패키지 변경과 배포를 하지 말 것.** 이후 같은 ESR 계열 패치만 적용하고 kiosk 자동 기동, `/display` Now Playing/SSE, `/dashboard`, 터치·회전, Firefox/cage 재시작 루프를 검증할 것. 카메라·마이크·telemetry 정책 변경이나 major 버전 업그레이드는 포함하지 않는다. 현재 Alpine 3.24.4 저장소에 153.8.0 패키지가 없으면 임의 외부 바이너리로 교체하지 말고 보류 사유를 기록할 것.
 
 ## 2026-12-06 실행 보류 사유
 
