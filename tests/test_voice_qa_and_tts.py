@@ -16,6 +16,7 @@ sys.path.insert(0, str(REPO_ROOT / "services" / "lms_client"))
 
 from voice_control.cloud_stt_intent import _intent_from_llm_payload  # noqa: E402
 from voice_control.daemon import VoiceController  # noqa: E402
+from voice_control.display_ui import UI_VERSION  # noqa: E402
 from voice_control.executor import (  # noqa: E402
     VoiceExecutor,
     format_command_ack,
@@ -76,6 +77,20 @@ class TestVoiceQAAndTTS(unittest.TestCase):
         dt = datetime.datetime(2026, 11, 18, 14, 5, tzinfo=kst)
         self.assertEqual(_format_kst_time(dt), "지금은 오후 2시 5분입니다.")
         self.assertEqual(_format_kst_date(dt), "오늘은 2026년 11월 18일 수요일입니다.")
+
+    def test_offline_pocobox_version_queries(self) -> None:
+        for query in ("버전 몇이야", "포코야 버젼 몇 이냐", "포코박스 버전 알려줘"):
+            with self.subTest(query=query):
+                intent = parse_command(query)
+                self.assertEqual(intent.action, IntentAction.ANSWER_QA)
+                self.assertEqual(intent.answer, f"현재 포코박스 버전은 {UI_VERSION}입니다.")
+
+        intent_en = parse_command("Hey Poco what version are you")
+        self.assertEqual(intent_en.action, IntentAction.ANSWER_QA)
+        self.assertEqual(intent_en.answer, f"Current PocoBox version is {UI_VERSION}.")
+
+        play_intent = parse_command("이 노래 다른 버전 틀어줘")
+        self.assertEqual(play_intent.action, IntentAction.PLAY_SEARCH)
 
     def test_llm_payload_parses_answer_qa_and_rejects_music_only(self) -> None:
         qa_payload = {

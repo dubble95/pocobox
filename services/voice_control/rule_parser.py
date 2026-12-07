@@ -34,10 +34,21 @@ from .aliases import (
     parse_korean_number,
     strip_wake_prefix,
 )
+from .display_ui import UI_VERSION
 from .english_quiz import parse_quiz_options
 from .intent_schema import IntentAction, VoiceIntent
 from .semantic_intent import parse_semantic_command
 from .weather import parse_weather_query
+
+_VERSION_QUERY_RE = re.compile(
+    r"(?:"
+    r"(?:포코\s*박스|pocobox)?\s*(?:현재\s*)?(?:버전|버젼)\s*(?:이\s*)?(?:몇|뭐|무엇)\s*(?:이야|이에요|예요|이니|이냐|니|냐|인가요)?"
+    r"|(?:포코\s*박스|pocobox)?\s*(?:현재\s*)?(?:버전|버젼)(?:\s*정보)?\s*(?:알려\s*(?:줘|주세요)|확인해\s*줘)"
+    r"|what(?:'s|\s+is)\s+(?:the\s+)?(?:current\s+)?(?:pocobox\s+)?version"
+    r"|what\s+version\s+are\s+you"
+    r")",
+    re.IGNORECASE,
+)
 
 # Weather query detection (strictly excluded when user asks to play music/songs)
 _WEATHER_MUSIC_GUARD_RE = re.compile(
@@ -237,6 +248,22 @@ def parse_command(raw_text: str, context: Any | None = None) -> VoiceIntent:
             action=IntentAction.NOW_PLAYING,
             raw_text=raw_text,
             confidence=0.98,
+            wake_word_detected=wake_detected,
+            language=lang,
+        )
+
+    # 1.4 Instant offline PocoBox build version Q&A
+    if _VERSION_QUERY_RE.search(low):
+        answer = (
+            f"Current PocoBox version is {UI_VERSION}."
+            if lang == "en"
+            else f"현재 포코박스 버전은 {UI_VERSION}입니다."
+        )
+        return VoiceIntent(
+            action=IntentAction.ANSWER_QA,
+            raw_text=raw_text,
+            answer=answer,
+            confidence=0.99,
             wake_word_detected=wake_detected,
             language=lang,
         )
