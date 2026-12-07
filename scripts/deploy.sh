@@ -187,10 +187,11 @@ fi
 # dead while LMS itself looked healthy. Restore the pinned official release and
 # keep the user's plugin prefs (which live in /config/prefs, not this directory).
 TIDAL_PLUGIN_DIR=/srv/pocobox/lms/config/cache/InstalledPlugins/Plugins/TIDAL
-TIDAL_PLUGIN_VERSION=1.10.0
-TIDAL_PLUGIN_SHA256=c9c3ff245f6c671ed4e730274773e8de237c934ec014d5f5169aabde7efce7e8
-if [ -d "${TIDAL_PLUGIN_DIR}" ] && { [ ! -s "${TIDAL_PLUGIN_DIR}/Plugin.pm" ] || find "${TIDAL_PLUGIN_DIR}" -name '*.pm' -size 0 | grep -q .; }; then
-  echo "==> Repairing zero-byte TIDAL plugin files (pinned ${TIDAL_PLUGIN_VERSION})"
+TIDAL_PLUGIN_VERSION=1.11.1
+TIDAL_PLUGIN_SHA256=55d4f7d01cc1e3e7abde536db4c9fa147f518e5febdd1193d21a0c9aa5d2126d
+TIDAL_PLUGIN_CURRENT_VERSION="$(sed -n 's:.*<version>\(.*\)</version>.*:\1:p' "${TIDAL_PLUGIN_DIR}/install.xml" 2>/dev/null | head -1)"
+if [ -d "${TIDAL_PLUGIN_DIR}" ] && { [ "${TIDAL_PLUGIN_CURRENT_VERSION}" != "${TIDAL_PLUGIN_VERSION}" ] || [ ! -s "${TIDAL_PLUGIN_DIR}/Plugin.pm" ] || find "${TIDAL_PLUGIN_DIR}" -name '*.pm' -size 0 | grep -q .; }; then
+  echo "==> Repairing/upgrading TIDAL plugin files (pinned ${TIDAL_PLUGIN_VERSION})"
   TIDAL_TMP="$(mktemp -d)"
   if curl -fsSL --connect-timeout 10 --max-time 120 \
       "https://github.com/michaelherger/lms-plugin-tidal/releases/download/${TIDAL_PLUGIN_VERSION}/TIDAL.zip" \
