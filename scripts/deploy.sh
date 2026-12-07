@@ -213,6 +213,12 @@ if [ -d "${TIDAL_PLUGIN_DIR}" ] && { [ "${TIDAL_PLUGIN_CURRENT_VERSION}" != "${T
   rm -rf "${TIDAL_TMP}"
 fi
 
+# Apply LMS image/config changes; compose leaves the running container untouched
+# when the pinned image and settings are already current.
+if command -v docker >/dev/null 2>&1; then
+  (cd /srv/pocobox/lms && docker compose up -d)
+fi
+
 rm -rf "${SRC}"
 
 if ! command -v wlr-randr >/dev/null 2>&1 && command -v apk >/dev/null 2>&1; then
