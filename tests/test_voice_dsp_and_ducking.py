@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import array
 import json
 import math
 import os
@@ -16,7 +17,12 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "services"))
 sys.path.insert(0, str(REPO_ROOT / "services" / "lms_client"))
 
-from voice_control.audio_aec import WebRTCAEC3Processor, resample_stereo_pcm  # noqa: E402
+from voice_control.audio_aec import (  # noqa: E402
+    SqueezeliteVisClient,
+    StatefulStereoResampler,
+    WebRTCAEC3Processor,
+    resample_stereo_pcm,
+)
 from voice_control.audio_capture import chunk_rms, pcm_to_wav_bytes  # noqa: E402
 from voice_control.audio_dsp import (  # noqa: E402
     AntiAliasDecimator48kTo16k,
@@ -483,6 +489,65 @@ class TestVoiceDSPAndDucking(unittest.TestCase):
         self.assertFalse(aec.available)
         cap = b"\x01\x02" * 160
         self.assertEqual(aec.process_chunk(cap, stereo_16k), cap)
+
+    def test_streaming_resampler_preserves_fractional_phase_across_chunks(self) -> None:
+        chunk_sizes = [1, 17, 440, 441, 442, 883, 1000, 2, 3, 1200]
+        frames = []
+        for i in range(sum(chunk_sizes)):
+            left = int(10000 * math.sin(2 * math.pi * 997 * i / 44100))
+            right = int(8000 * math.cos(2 * math.pi * 1234 * i / 44100))
+            frames.extend((left, right))
+        pcm = struct.pack(f"<{len(frames)}h", *frames)
+
+        resampler = StatefulStereoResampler()
+        outputs = []
+        offset = 0
+        for size in chunk_sizes:
+            outputs.append(resampler.process(pcm[offset * 4 : (offset + size) * 4], 44100))
+            offset += size
+        actual = array.array("h")
+        actual.frombytes(b"".join(outputs))
+
+        expected = array.array("h")
+        pos_num = 0
+        while pos_num // 16000 + 1 < len(frames) // 2:
+            idx = pos_num // 16000
+            frac = (pos_num % 16000) / 16000
+            for channel in range(2):
+                first = frames[idx * 2 + channel]
+                second = frames[(idx + 1) * 2 + channel]
+                expected.append(int(round(first + (second - first) * frac)))
+            pos_num += 44100
+        self.assertEqual(actual, expected)
+        self.assertEqual(resampler.dropped_remainder_frames, 0)
+
+    def test_streaming_decimator_carries_remainder_and_stereo_phase(self) -> None:
+        resampler = StatefulStereoResampler()
+        outputs = []
+        for chunk_index in range(10):
+            frames = []
+            for i in range(961):
+                absolute = chunk_index * 961 + i
+                frames.extend((absolute % 30000, -(absolute % 30000)))
+            outputs.append(resampler.process(struct.pack(f"<{len(frames)}h", *frames), 48000))
+
+        self.assertEqual(sum(len(out) // 4 for out in outputs), 9610 // 3)
+        self.assertEqual(resampler.carried_remainder_frames, 1)
+        self.assertEqual(resampler.dropped_remainder_frames, 0)
+        first = array.array("h")
+        first.frombytes(outputs[0])
+        self.assertEqual(first[:2], array.array("h", [1, -1]))
+
+    def test_reference_padding_counters(self) -> None:
+        client = SqueezeliteVisClient(lib_path="/nonexistent/libpocobox_aec3.so")
+        client.is_playing = True
+        client._fifo.extend(b"\x01\x00" * 2)
+        with mock.patch.object(client, "poll_reference", return_value=None):
+            padded = client.pull_16k_stereo(160)
+        self.assertEqual(len(padded), 640)
+        self.assertEqual(client.fifo_underruns, 1)
+        self.assertEqual(client.zero_padding_frames, 159)
+        self.assertEqual(client.reference_status()["dropped_remainder_frames"], 0)
 
     def test_decoy_phrases_rejected_and_wake_energy_gate_blocks_reverb(self) -> None:
         with mock.patch.dict(os.environ, {"VOICE_WAKE_ENGINE": "off"}):

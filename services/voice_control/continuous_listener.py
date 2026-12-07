@@ -494,6 +494,7 @@ class ContinuousVoiceListener:
             "aec3_reduction_db": round(self.aec3.echo_reduction_db, 1) if self.aec3 else 0.0,
             "vis_connected": bool(self.vis_client and self.vis_client.connected),
             "vis_rate": self.vis_client.current_rate if self.vis_client else 0,
+            "vis_reference": self.vis_client.reference_status() if self.vis_client else None,
             "bandpass_enabled": self.wake_bandpass is not None,
             "bandpass_range": f"{int(self.bandpass_low_hz)}-{int(self.bandpass_high_hz)}Hz",
             "rms_fallback_during_music": self.rms_fallback_during_music,

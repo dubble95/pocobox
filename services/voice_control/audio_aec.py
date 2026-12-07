@@ -109,6 +109,126 @@ def resample_stereo_pcm(stereo_pcm: bytes, src_rate: int, dst_rate: int = AEC3_S
         return out.tobytes()
 
 
+class StatefulStereoResampler:
+    """Streaming stereo resampler with fractional phase and decimator remainder carry."""
+
+    def __init__(self, dst_rate: int = AEC3_SAMPLE_RATE) -> None:
+        self.dst_rate = dst_rate
+        self.input_frames = 0
+        self.output_frames = 0
+        self.dropped_remainder_frames = 0
+        self._src_rate = 0
+        self._pending = bytearray()
+        self._pending_start = 0
+        self._next_pos_num = 0
+
+    @property
+    def carried_remainder_frames(self) -> int:
+        return len(self._pending) // 4
+
+    def reset(self) -> None:
+        self._src_rate = 0
+        self._pending.clear()
+        self._pending_start = 0
+        self._next_pos_num = 0
+
+    def _reset_stream(self, src_rate: int) -> None:
+        self._pending.clear()
+        self._pending_start = 0
+        self._next_pos_num = 0
+        self._src_rate = src_rate
+
+    def process(self, stereo_pcm: bytes, src_rate: int) -> bytes:
+        n_frames = len(stereo_pcm) // 4
+        if n_frames == 0 or src_rate <= 0 or self.dst_rate <= 0:
+            return b""
+        if src_rate != self._src_rate:
+            self._reset_stream(src_rate)
+        self.input_frames += n_frames
+        raw = stereo_pcm[: n_frames * 4]
+        if src_rate == self.dst_rate:
+            self.output_frames += n_frames
+            return raw
+
+        decim = src_rate // self.dst_rate
+        if decim >= 3 and src_rate == self.dst_rate * decim:
+            return self._process_integer_decim(raw, decim)
+        return self._process_linear(raw, src_rate)
+
+    def _process_integer_decim(self, raw: bytes, decim: int) -> bytes:
+        self._pending.extend(raw)
+        n_frames = len(self._pending) // 4
+        trimmed = (n_frames // decim) * decim
+        if trimmed == 0:
+            return b""
+        block = bytes(self._pending[: trimmed * 4])
+        del self._pending[: trimmed * 4]
+        self._pending_start += trimmed
+        out_frames = trimmed // decim
+        self.output_frames += out_frames
+        try:
+            import numpy as np  # type: ignore
+
+            arr = np.frombuffer(block, dtype=np.int16).reshape(out_frames, decim, 2).mean(axis=1)
+            return np.clip(np.rint(arr), -32768, 32767).astype(np.int16).tobytes()
+        except Exception:
+            samples = array.array("h")
+            samples.frombytes(block)
+            out = array.array("h", [0] * (out_frames * 2))
+            for frame in range(out_frames):
+                base = frame * decim * 2
+                for channel in range(2):
+                    start = base + channel
+                    total = sum(samples[start + offset * 2] for offset in range(decim))
+                    out[frame * 2 + channel] = int(round(total / decim))
+            return out.tobytes()
+
+    def _process_linear(self, raw: bytes, src_rate: int) -> bytes:
+        self._pending.extend(raw)
+        n_pending = len(self._pending) // 4
+        if n_pending < 2:
+            return b""
+
+        # Keep one future source frame for interpolation. Output positions use
+        # exact rational arithmetic so callback boundaries never reset phase.
+        last_base = self._pending_start + n_pending - 2
+        last_pos_num = last_base * self.dst_rate
+        if self._next_pos_num > last_pos_num:
+            return b""
+        out_frames = (last_pos_num - self._next_pos_num) // src_rate + 1
+        try:
+            import numpy as np  # type: ignore
+
+            arr = np.frombuffer(bytes(self._pending), dtype=np.int16).reshape(n_pending, 2).astype(np.float32)
+            pos_num = self._next_pos_num + np.arange(out_frames, dtype=np.int64) * src_rate
+            idx = pos_num // self.dst_rate - self._pending_start
+            frac = (pos_num % self.dst_rate).astype(np.float32) / self.dst_rate
+            out = arr[idx] * (1.0 - frac[:, None]) + arr[idx + 1] * frac[:, None]
+            result = np.clip(np.rint(out), -32768, 32767).astype(np.int16).tobytes()
+        except Exception:
+            samples = array.array("h")
+            samples.frombytes(self._pending)
+            out = array.array("h", [0] * (out_frames * 2))
+            for i in range(out_frames):
+                pos_num = self._next_pos_num + i * src_rate
+                idx = pos_num // self.dst_rate - self._pending_start
+                frac = (pos_num % self.dst_rate) / self.dst_rate
+                for channel in range(2):
+                    first = samples[idx * 2 + channel]
+                    second = samples[(idx + 1) * 2 + channel]
+                    out[i * 2 + channel] = int(round(first + (second - first) * frac))
+            result = out.tobytes()
+
+        self._next_pos_num += out_frames * src_rate
+        self.output_frames += out_frames
+        next_base = self._next_pos_num // self.dst_rate
+        drop = max(0, next_base - self._pending_start)
+        if drop:
+            del self._pending[: drop * 4]
+            self._pending_start = next_base
+        return result
+
+
 class SqueezeliteVisClient:
     """Non-blocking reader for Squeezelite `-v` (VISEXPORT) shared memory reference audio."""
 
@@ -128,7 +248,12 @@ class SqueezeliteVisClient:
         self._handle = None
         self._buf = (ctypes.c_int16 * (VIS_MAX_READ_FRAMES * 2))()
         self._fifo = bytearray()
+        self._resampler = StatefulStereoResampler(target_rate)
         self._last_open_attempt = 0.0
+        self.fifo_underruns = 0
+        self.zero_padding_frames = 0
+        self.fifo_overflow_frames = 0
+        self.reference_resets = 0
 
         self.library_available = False
         self.connected = False
@@ -168,6 +293,7 @@ class SqueezeliteVisClient:
             self._handle = handle
             self.connected = True
             self._fifo.clear()
+            self._resampler.reset()
             log.info("Attached to Squeezelite VISEXPORT shm %s for AEC3 reference", self.shm_name)
             return True
         self.connected = False
@@ -195,24 +321,28 @@ class SqueezeliteVisClient:
         self.current_rate = int(rate_out.value)
         new_is_playing = bool(running_out.value)
 
-        # Clear stale reference audio when playback restarts after pause/stop
+        # Clear stale reference audio when playback restarts after pause/stop.
         if new_is_playing and not self.is_playing:
             self._fifo.clear()
+            self._resampler.reset()
+            self.reference_resets += 1
         self.is_playing = new_is_playing
 
         if not self.is_playing:
             self._fifo.clear()
+            self._resampler.reset()
             return
 
         if n_frames > 0 and self.current_rate > 0:
             raw_bytes = ctypes.string_at(self._buf, n_frames * 4)
-            pcm16_stereo = resample_stereo_pcm(raw_bytes, self.current_rate, self.target_rate)
+            pcm16_stereo = self._resampler.process(raw_bytes, self.current_rate)
             self._fifo.extend(pcm16_stereo)
             if len(self._fifo) > self.max_fifo_bytes:
                 excess = len(self._fifo) - self.max_fifo_bytes
                 # Keep 4-byte stereo frame alignment
                 excess -= excess % 4
                 if excess > 0:
+                    self.fifo_overflow_frames += excess // 4
                     del self._fifo[:excess]
 
     def pull_16k_stereo(self, num_frames: int) -> bytes | None:
@@ -227,9 +357,25 @@ class SqueezeliteVisClient:
             return out
         if len(self._fifo) > 0:
             out = bytes(self._fifo) + b"\x00" * (need_bytes - len(self._fifo))
+            self.fifo_underruns += 1
+            self.zero_padding_frames += num_frames - len(self._fifo) // 4
             self._fifo.clear()
             return out
+        self.fifo_underruns += 1
+        self.zero_padding_frames += num_frames
         return b"\x00" * need_bytes
+
+    def reference_status(self) -> dict[str, int]:
+        return {
+            "input_frames": self._resampler.input_frames,
+            "output_frames": self._resampler.output_frames,
+            "carried_remainder_frames": self._resampler.carried_remainder_frames,
+            "dropped_remainder_frames": self._resampler.dropped_remainder_frames,
+            "fifo_underruns": self.fifo_underruns,
+            "zero_padding_frames": self.zero_padding_frames,
+            "fifo_overflow_frames": self.fifo_overflow_frames,
+            "resets": self.reference_resets,
+        }
 
     def close(self) -> None:
         if self._lib is not None and self._handle:
@@ -241,6 +387,7 @@ class SqueezeliteVisClient:
         self.connected = False
         self.is_playing = False
         self._fifo.clear()
+        self._resampler.reset()
 
 
 class WebRTCAEC3Processor:
