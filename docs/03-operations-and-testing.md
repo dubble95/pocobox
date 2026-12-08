@@ -98,6 +98,8 @@ ssh pocobox 'sudo systemctl restart pocobox-voice.service'
 
 배포 스크립트는 설치 파일 교체나 서비스 재시작보다 먼저 실기기 Python 3.14로 staged Python 파일을 `compileall` 검사합니다. 구문 오류가 있으면 배포를 중단하며 기존 실행 서비스는 그대로 유지합니다.
 
+현재 실행 모델의 SHA-256은 `/srv/pocobox/stt/SHA256SUMS`에 기록되며, `cd /srv/pocobox && sha256sum -c stt/SHA256SUMS`로 수동 대조할 수 있습니다. `numpy`와 모든 전이 의존성의 exact pin·wheel hash가 아직 확보되지 않았으므로 pip hash-checking CI는 아직 활성화하지 않습니다.
+
 ### 테스트 셋 구성 및 실행
 1. **전체 단위 테스트 + 84개 한국어/영어 혼합 음성명령 데이터셋 회귀 테스트**:
    ```sh

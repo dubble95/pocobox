@@ -74,6 +74,7 @@ chown user:user /var/lib/pocobox
 install -m 0644 "${SRC}/docker-compose.yml" /srv/pocobox/lms/docker-compose.yml
 install -m 0644 "${SRC}/stt/Dockerfile" /srv/pocobox/stt/Dockerfile
 install -m 0644 "${SRC}/stt/docker-compose.yml" /srv/pocobox/stt/docker-compose.yml
+install -m 0644 "${SRC}/stt/SHA256SUMS" /srv/pocobox/stt/SHA256SUMS
 install -m 0755 "${SRC}/stt/stt_server.py" /srv/pocobox/stt/stt_server.py
 install -m 0755 "${SRC}/build-squeezelite.sh" /srv/pocobox/bin/build-squeezelite.sh
 install -m 0644 "${SRC}/pocobox_aec3.cpp" /srv/pocobox/bin/pocobox_aec3.cpp

@@ -1,0 +1,15 @@
+d22dc4423e0940e49884e903d2ea2f7e5567c14fc1aed97e4e26d6b8f208ef9e  models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/conv_frontend.onnx
+4f6885be5959ae26af3089d38ee7972c5fafbeeb1cf8d5e76eab6d8b61ca5771  models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/decoder.int8.onnx
+60748d3e6744a57c9c91e1b17424a6c2990567e8adceb0783940c03ed98fa9d9  models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/encoder.int8.onnx
+8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5  models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/tokenizer/merges.txt
+4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c  models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/tokenizer/tokenizer_config.json
+ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910  models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/tokenizer/vocab.json
+c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51  models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/model.int8.onnx
+f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc  models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/tokens.txt
+c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db  models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/duration_predictor.int8.onnx
+c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff  models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/text_encoder.int8.onnx
+42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09  models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/tts.json
+8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30  models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/unicode_indexer.bin
+20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd  models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/vector_estimator.int8.onnx
+e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152  models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/vocoder.int8.onnx
+67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8  models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/voice.bin
