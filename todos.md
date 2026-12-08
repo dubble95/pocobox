@@ -2,7 +2,6 @@
 
 ## 2026-12-08 후속 실험
 
-- TODO-2026-12-08 (D03): edge-tts 7.3.1 → 7.4.2를 무업데이트로 바꾸지 말고 격리 A/B(각 5회, warmup 후 paired)로 한국어/영어 첫 음성 지연 p50/p95, 재시도·`IncompleteAudio` 실패율, connector 종료 동작, 오프라인 Google/local Supertonic 폴백, 메모리/CPU를 측정. connector 소유·종료 책임 변경 회귀가 있거나 평균 지연이 개선되지 않으면 7.3.1 롤백.
 - TODO-2026-12-08 (D04): Gemini 3.1 Flash-Lite structured outputs를 **로컬 스키마·허용 intent 검증과 텍스트 전용 fallback을 유지한 상태**로 A/B. 현재 rule fast-path를 우회하는 비율, 스키마 위반률, `answer_qa`/`unknown` 오분류, 일일 호출 수와 RPM 제한 변화를 측정하고 오분류 증가나 불필요한 클라우드 호출 증가가 있으면 롤백.
 - TODO-2026-12-08 (D05): `/health` liveness와 LMS/STT 필수 의존성 readiness를 분리하는 후보를 실기기에서 검증. 현재 `/health` 항상 200 동작의 호출자를 먼저 확인하고, 기존 `/health` 하위호환을 유지하면서 별도 readiness 경로를 추가할지 결정. 정상/의존성 장애 주입 시 상태 코드·복구·서비스 재시작 정책을 확인하기 전 systemd 자동 재시작에는 연결하지 말 것.
 - TODO-2026-12-08 (D06): 대시보드 hidden 탭에서만 10초 telemetry/music 폴링을 멈추는 Page Visibility API 후보를 측정. SSE·화면 표시·재노출 즉시 갱신은 유지하고 kiosk/일반 브라우저에서 CPU·HTTP 요청 수·I/O 감소와 표시 신선도를 비교. 실측 이득이 없으면 적용하지 말 것.
