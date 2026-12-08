@@ -1016,19 +1016,23 @@ DASHBOARD_HTML = r"""<!doctype html>
     }
   }
 
+  function pollSlow() {
+    if (document.hidden) return;
+    pollTelemetry();
+    pollMusicMatch();
+    pollAccuracy();
+    pollVerifier();
+    pollLearningEntries();
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) pollSlow();
+  });
   connectSSE();
   pollMetrics();
-  pollTelemetry();
-  pollMusicMatch();
-  pollAccuracy();
-  pollVerifier();
-  pollLearningEntries();
+  pollSlow();
   setInterval(pollMetrics, 200);
-  setInterval(pollTelemetry, 10000);
-  setInterval(pollMusicMatch, 10000);
-  setInterval(pollAccuracy, 10000);
-  setInterval(pollVerifier, 10000);
-  setInterval(pollLearningEntries, 10000);
+  setInterval(pollSlow, 10000);
 </script>
 </body>
 </html>

@@ -68,6 +68,51 @@ class DisplayUITests(unittest.TestCase):
         self.assertIn(r".replace(/\n+/g", js)
         _check_js_syntax(js)
 
+    def test_dashboard_slow_polling_pauses_only_while_hidden(self) -> None:
+        if not os.path.exists(_JSC_PATH):
+            self.skipTest("JavaScriptCore unavailable")
+        js = _extract_script(DASHBOARD_HTML)
+        polling = js[js.index("  function pollSlow()"):]
+        stubs = """
+var counts = {sse:0,metrics:0,telemetry:0,music:0,accuracy:0,verifier:0,learning:0};
+var document = {hidden:false,listener:null,addEventListener:function(name,fn){this.listener=fn;}};
+var intervals = [];
+function setInterval(fn,ms){ intervals.push({fn:fn,ms:ms}); }
+function connectSSE(){counts.sse++;}
+function pollMetrics(){counts.metrics++;}
+function pollTelemetry(){counts.telemetry++;}
+function pollMusicMatch(){counts.music++;}
+function pollAccuracy(){counts.accuracy++;}
+function pollVerifier(){counts.verifier++;}
+function pollLearningEntries(){counts.learning++;}
+"""
+        with tempfile.NamedTemporaryFile(suffix=".js", mode="w", encoding="utf-8", delete=False) as tf:
+            tf.write(stubs + polling)
+            src_path = tf.name
+        try:
+            checker = f"""
+load({json.dumps(src_path)});
+var before = JSON.stringify(counts);
+intervals.find(function(x){{return x.ms === 10000;}}).fn();
+var duringVisible = JSON.stringify(counts);
+document.hidden = true;
+intervals.find(function(x){{return x.ms === 10000;}}).fn();
+var duringHidden = JSON.stringify(counts);
+document.hidden = false;
+document.listener();
+print(JSON.stringify({{before:JSON.parse(before),duringVisible:JSON.parse(duringVisible),duringHidden:JSON.parse(duringHidden),afterVisible:counts,intervals:intervals.length}}));
+"""
+            res = subprocess.run([_JSC_PATH, "-e", checker], capture_output=True, text=True, check=False)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            result = json.loads(res.stdout.strip().splitlines()[-1])
+        finally:
+            os.unlink(src_path)
+        self.assertEqual(result["before"], {"sse": 1, "metrics": 1, "telemetry": 1, "music": 1, "accuracy": 1, "verifier": 1, "learning": 1})
+        self.assertEqual(result["duringVisible"], {key: value + (1 if key not in ("sse", "metrics") else 0) for key, value in result["before"].items()})
+        self.assertEqual(result["duringHidden"], result["duringVisible"])
+        self.assertEqual(result["afterVisible"], {key: value + (1 if key not in ("sse", "metrics") else 0) for key, value in result["duringHidden"].items()})
+        self.assertEqual(result["intervals"], 2)
+
     def test_display_is_fullscreen_without_persistent_bars(self) -> None:
         self.assertEqual(UI_VERSION, "14")
         self.assertIn('viewport-fit=cover', DISPLAY_HTML)
