@@ -134,7 +134,12 @@ def _intent_from_llm_payload(
     action_str = str(payload.get("action") or "unknown").strip().lower()
     query = str(payload.get("query") or "").strip()
     display_query = str(payload.get("display_query") or "").strip()
-    fallbacks = [str(x).strip() for x in (payload.get("fallback_queries") or []) if str(x).strip()]
+    raw_fallbacks = payload.get("fallback_queries") or []
+    fallbacks = (
+        [x.strip() for x in raw_fallbacks if isinstance(x, str) and x.strip()]
+        if isinstance(raw_fallbacks, list)
+        else []
+    )
 
     # Guard against LLM now_playing hallucinations on random chatter or statements
     if action_str == IntentAction.NOW_PLAYING.value:

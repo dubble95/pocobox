@@ -313,6 +313,31 @@ class TestVoiceExecutorAndCloud(unittest.TestCase):
         self.assertEqual(intent.query, "Chopin Ballades")
         self.assertEqual(intent.fallback_queries[0], "쇼팽 발라드")
 
+    def test_llm_fallback_queries_require_string_arrays(self) -> None:
+        for invalid in ("밤편지", {"query": "밤편지"}):
+            with self.subTest(invalid=invalid):
+                intent = _intent_from_llm_payload(
+                    {
+                        "action": "play_search",
+                        "query": "Unknown Song",
+                        "fallback_queries": invalid,
+                    },
+                    provider="gemini-text",
+                    raw_fallback="포코야 Unknown Song 틀어줘",
+                )
+                self.assertEqual(intent.fallback_queries, [])
+
+        intent = _intent_from_llm_payload(
+            {
+                "action": "play_search",
+                "query": "Unknown Song",
+                "fallback_queries": ["밤편지", 42, "", "IU"],
+            },
+            provider="gemini-text",
+            raw_fallback="포코야 Unknown Song 틀어줘",
+        )
+        self.assertEqual(intent.fallback_queries, ["밤편지", "IU"])
+
     def test_tidal_artist_recovery_plays_top_tracks_when_track_not_found(self) -> None:
         lms = FakeLMSClient()
         executor = VoiceExecutor(lms)

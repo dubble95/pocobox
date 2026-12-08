@@ -278,6 +278,28 @@ class TestEnglishQuizEngine(unittest.TestCase):
         assert q is not None
         self.assertEqual(q.english_text, "Tiger")
 
+    def test_llm_question_answers_require_string_arrays(self) -> None:
+        raw = {
+            "english_text": "What animal has a long trunk?",
+            "korean_meaning": "코끼리",
+        }
+        for invalid in ("elephant", {"answer": "elephant"}):
+            with self.subTest(invalid=invalid):
+                self.assertIsNone(question_from_dict({**raw, "accepted_answers": invalid}))
+
+        q = question_from_dict({
+            **raw,
+            "accepted_answers": ["elephant", 42, "", "코끼리"],
+        })
+        self.assertIsNotNone(q)
+        assert q is not None
+        self.assertEqual(q.accepted_answers, ("elephant", "코끼리"))
+
+        default_answer = question_from_dict(raw)
+        self.assertIsNotNone(default_answer)
+        assert default_answer is not None
+        self.assertEqual(default_answer.accepted_answers, ("코끼리",))
+
     def test_split_bilingual_segments_removes_konglish_in_explanations(self) -> None:
         import re
 

@@ -986,8 +986,12 @@ def question_from_dict(raw: dict[str, Any], idx: int = 0) -> QuizQuestion | None
         expl = str(raw.get("explanation_ko") or "").strip()
         kind = str(raw.get("kind") or "story_quiz").strip().lower()
         cat = str(raw.get("category") or "daily").strip().lower()
-        accepted_raw = raw.get("accepted_answers") or []
-        accepted = tuple(str(x).strip() for x in accepted_raw if str(x).strip())
+        accepted_raw = raw.get("accepted_answers")
+        if accepted_raw is not None and not isinstance(accepted_raw, list):
+            return None
+        accepted = tuple(
+            x.strip() for x in (accepted_raw or []) if isinstance(x, str) and x.strip()
+        )
         if not en or not ko:
             return None
         if not accepted:
