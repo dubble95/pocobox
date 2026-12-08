@@ -78,8 +78,10 @@ from voice_control.tts import (  # noqa: E402
 from voice_control.weather import get_default_location  # noqa: E402
 from voice_control.youtube import (  # noqa: E402
     YouTubePlaybackManager,
+    extract_youtube_url,
     get_kpop_playlist,
     search_youtube_videos,
+    youtube_video_from_url,
 )
 
 FAVICON_SVG = (_HERE / "assets" / "favicon.svg").read_bytes()
@@ -2178,12 +2180,18 @@ class VoiceController:
 
         if act == IntentAction.PLAY_YOUTUBE:
             query = (intent.query or "kpop").strip()
+            direct_video = youtube_video_from_url(query)
+            if direct_video:
+                query = direct_video["url"]
             disp_query = intent.display_query or ("K-POP 뮤직비디오" if query == "kpop" else f"{query} 뮤직비디오")
+            if direct_video:
+                disp_query = "YouTube 링크"
             if dry_run:
+                dry_message = "유튜브 링크 바로 재생 확인(dry-run)" if direct_video else f"유튜브 '{disp_query}' 재생 확인(dry-run)"
                 return ExecutionResult(
                     ok=True,
                     action=act,
-                    message=f"유튜브 '{disp_query}' 재생 확인(dry-run)",
+                    message=dry_message,
                     intent=intent.to_dict(),
                     latency_ms=round((time.monotonic() - t0) * 1000.0, 1),
                 )
@@ -2198,8 +2206,8 @@ class VoiceController:
             # Route YouTube/browser audio through external USB DAC if present
             self.route_youtube_to_dac_if_available()
 
-            # Search or retrieve playlist
-            videos = search_youtube_videos(query, lms_client=self.lms, player_id=self.player_name)
+            # A direct link is already an exact playable item; do not turn it into a search.
+            videos = [direct_video] if direct_video else search_youtube_videos(query, lms_client=self.lms, player_id=self.player_name)
             self.youtube.load_queue(videos, query=query, start_index=0)
             self._wake_display(30.0)
 
@@ -2215,10 +2223,11 @@ class VoiceController:
 
             cur = self.youtube.current_video()
             cur_title = cur.get("title", "") if cur else disp_query
+            message = "유튜브 링크를 바로 재생합니다." if direct_video else f"유튜브 '{cur_title}' 재생 시작 (연속 재생 {len(videos)}곡)"
             return ExecutionResult(
                 ok=True,
                 action=act,
-                message=f"유튜브 '{cur_title}' 재생 시작 (연속 재생 {len(videos)}곡)",
+                message=message,
                 intent=intent.to_dict(),
                 details={"youtube": self.youtube.to_dict()},
                 latency_ms=round((time.monotonic() - t0) * 1000.0, 1),
@@ -3000,6 +3009,29 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
                     self._send_json(200 if res.get("ok") else 400, res)
                 except Exception as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/youtube/play":
+                try:
+                    data = json.loads(body.decode("utf-8")) if body else {}
+                except json.JSONDecodeError:
+                    self._send_json(400, {"ok": False, "error": "Invalid JSON"})
+                    return
+                url = extract_youtube_url(str(data.get("url", "")))
+                if not url:
+                    self._send_json(400, {"ok": False, "error": "A valid YouTube video URL is required"})
+                    return
+                res = controller.handle_youtube_intent(
+                    VoiceIntent(
+                        action=IntentAction.PLAY_YOUTUBE,
+                        raw_text=url,
+                        query=url,
+                        display_query="YouTube 링크",
+                        provider="youtube-url",
+                    ),
+                    dry_run=bool(data.get("dry_run", False)),
+                )
+                self._send_json(200 if res.ok else 422, res.to_dict())
                 return
 
             if path == "/youtube/control":

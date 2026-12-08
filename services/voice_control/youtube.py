@@ -557,6 +557,60 @@ def get_kpop_playlist(
     return [_format_item(x) for x in items]
 
 
+_YOUTUBE_URL_CANDIDATE_RE = re.compile(
+    r"(?<![a-z0-9.-])(?:https?://)?(?:(?:www|m|music)\.)?(?:youtube\.com|youtu\.be)/[^\s<>\"\']+",
+    re.IGNORECASE,
+)
+_YOUTUBE_VIDEO_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{11}$")
+_YOUTUBE_HOSTS = {
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtube-nocookie.com",
+    "www.youtube-nocookie.com",
+}
+
+
+def extract_youtube_url(text: str) -> str | None:
+    """Find a YouTube video URL in text and return its canonical watch URL."""
+    lowered = (text or "").lower()
+    if "youtube." not in lowered and "youtu.be" not in lowered:
+        return None
+    for match in _YOUTUBE_URL_CANDIDATE_RE.finditer(text or ""):
+        candidate = match.group(0).rstrip(".,!?;:)]}，。』」")
+        parsed = urllib.parse.urlparse(candidate if "://" in candidate else f"https://{candidate}")
+        host = (parsed.hostname or "").lower()
+        video_id: str | None = None
+        if host in {"youtu.be", "www.youtu.be"}:
+            video_id = parsed.path.strip("/").split("/", 1)[0]
+        elif host in _YOUTUBE_HOSTS:
+            path_parts = [part for part in parsed.path.split("/") if part]
+            if parsed.path.rstrip("/") == "/watch":
+                video_id = urllib.parse.parse_qs(parsed.query).get("v", [""])[0]
+            elif len(path_parts) >= 2 and path_parts[0].lower() in {"shorts", "live", "embed", "v"}:
+                video_id = path_parts[1]
+        if video_id and _YOUTUBE_VIDEO_ID_RE.fullmatch(video_id):
+            return f"https://www.youtube.com/watch?v={video_id}"
+    return None
+
+
+def youtube_video_from_url(text: str) -> dict[str, Any] | None:
+    """Build an immediately playable queue item without a YouTube search request."""
+    url = extract_youtube_url(text)
+    if not url:
+        return None
+    video_id = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["v"][0]
+    return {
+        "id": video_id,
+        "title": "YouTube 동영상",
+        "artist": "",
+        "category": "direct",
+        "thumbnail": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+        "url": url,
+    }
+
+
 def extract_video_id_from_url_or_thumb(url: str) -> str | None:
     """Extract YouTube 11-char video ID from various URL patterns or imageproxy URLs."""
     if not url:

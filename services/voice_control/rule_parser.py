@@ -39,6 +39,7 @@ from .english_quiz import parse_quiz_options
 from .intent_schema import IntentAction, VoiceIntent
 from .semantic_intent import parse_semantic_command
 from .weather import parse_weather_query
+from .youtube import extract_youtube_url
 
 _VERSION_QUERY_RE = re.compile(
     r"(?:"
@@ -154,6 +155,20 @@ def parse_command(raw_text: str, context: Any | None = None) -> VoiceIntent:
     """Parse Korean/English natural-language music command into a typed VoiceIntent."""
     if not raw_text or not raw_text.strip():
         return VoiceIntent(action=IntentAction.UNKNOWN, raw_text=raw_text or "", confidence=0.0)
+
+    direct_youtube_url = extract_youtube_url(raw_text)
+    if direct_youtube_url:
+        _, wake_detected = strip_wake_prefix(raw_text)
+        return VoiceIntent(
+            action=IntentAction.PLAY_YOUTUBE,
+            raw_text=raw_text,
+            query=direct_youtube_url,
+            display_query="YouTube 링크",
+            confidence=0.99,
+            provider="youtube-url",
+            wake_word_detected=wake_detected,
+            language=_detect_language(raw_text),
+        )
 
     normalized = normalize_asr_text(raw_text)
     text, wake_detected = strip_wake_prefix(normalized)

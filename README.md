@@ -20,7 +20,7 @@
 
 ### 1. 상시 호스트 기반 Lyrion Music Server (LMS · TIDAL · YouTube)
 - **호스트 네트워크 Docker 컨테이너 (`:9000`)**: SlimProto(`3483`), Web UI(`9000`), CLI(`9090`), mDNS가 브릿지 오버헤드 없이 네이티브 직결됩니다.
-- **TIDAL & YouTube 완벽 지원**: TIDAL 공식 플러그인(OAuth 기기 인증), My Mix, 트랙 라디오(DSTM), K-pop/클래식 공식 뮤직비디오 스트리밍을 지원합니다.
+- **TIDAL & YouTube 완벽 지원**: TIDAL 공식 플러그인(OAuth 기기 인증), My Mix, 트랙 라디오(DSTM), K-pop/클래식 공식 뮤직비디오 스트리밍을 지원합니다. 대시보드 명령 입력란이나 `/voice/text`에 YouTube 영상 링크를 넣으면 검색 없이 해당 영상을 바로 재생합니다.
 - **네이티브 Squeezelite 플레이어**: C 소스로 직접 빌드된 경량 데몬으로 ALSA Bit-perfect 직결, DSD, SoXR VHQ 리샘플링, Opus, SSL 스트리밍을 제공합니다.
 
 ### 2. USB DAC 핫플러그 감지 & Bit-Perfect 자동 이어재생
@@ -62,6 +62,12 @@ open http://pocobox.local:9000/material/
 # 음성 명령 API 상태 확인 & 텍스트 테스트
 curl -s http://pocobox.local:8765/health
 ssh pocobox 'pocobox-voice say "아이유 밤편지 틀어줘"'
+
+# YouTube 링크 즉시 재생 (watch, youtu.be, shorts, live, embed 지원)
+ssh pocobox 'pocobox-voice say "https://youtu.be/dQw4w9WgXcQ"'
+curl -s -X POST http://pocobox.local:8765/youtube/play \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"}'
 
 # 전체 테스트 셋 실행 (단위 + 84개 데이터셋)
 python3 -m unittest discover -s tests -p "test_*.py" -v

@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 import unittest
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
@@ -15,7 +17,7 @@ sys.path.insert(0, str(REPO_ROOT / "services" / "lms_client"))
 
 from lms_client import LMSClient  # noqa: E402
 from voice_control.aliases import normalize_asr_text  # noqa: E402
-from voice_control.daemon import VoiceController  # noqa: E402
+from voice_control.daemon import VoiceController, VoiceHTTPServer, make_handler  # noqa: E402
 from voice_control.executor import (  # noqa: E402
     VoiceExecutor,
     format_command_ack,
@@ -27,9 +29,11 @@ from voice_control.youtube import (  # noqa: E402
     KPOP_MV_CATALOG,
     YouTubePlaybackManager,
     extract_video_id_from_url_or_thumb,
+    extract_youtube_url,
     get_kpop_playlist,
     is_youtube_short,
     search_youtube_videos,
+    youtube_video_from_url,
 )
 
 
@@ -67,6 +71,35 @@ class TestYouTubeRuleParser(unittest.TestCase):
                 self.assertEqual(intent.action, IntentAction.PLAY_YOUTUBE, f"Failed for {text}")
                 self.assertEqual(intent.query, expected_q, f"Wrong query for {text}")
                 self.assertEqual(intent.display_query, expected_disp, f"Wrong display_query for {text}")
+
+    def test_direct_video_url_plays_without_search_command_words(self) -> None:
+        cases = [
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://youtu.be/dQw4w9WgXcQ?t=42",
+            "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+            "https://www.youtube.com/live/dQw4w9WgXcQ?feature=share",
+            "https://www.youtube.com/embed/dQw4w9WgXcQ",
+            "music.youtube.com/watch?v=dQw4w9WgXcQ&list=RDAMVM",
+            "유튜브에서 https://www.youtube.com/watch?v=dQw4w9WgXcQ 재생해줘",
+        ]
+        for text in cases:
+            with self.subTest(text=text):
+                intent = parse_command(text)
+                self.assertEqual(intent.action, IntentAction.PLAY_YOUTUBE)
+                self.assertEqual(intent.query, "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+                self.assertEqual(intent.provider, "youtube-url")
+
+    def test_non_video_or_non_youtube_urls_are_not_direct_play_commands(self) -> None:
+        cases = [
+            "https://www.youtube.com/playlist?list=PL123",
+            "https://www.youtube.com/watch?v=too-short",
+            "https://example.com/watch?v=dQw4w9WgXcQ",
+            "https://notyoutube.com/watch?v=dQw4w9WgXcQ",
+        ]
+        for text in cases:
+            with self.subTest(text=text):
+                self.assertIsNone(extract_youtube_url(text))
+                self.assertNotEqual(parse_command(text).provider, "youtube-url")
 
     def test_classic_mv_asr_normalization(self) -> None:
         raw_text = "플래식 뮤직비디오 타줘"
@@ -203,6 +236,14 @@ class TestYouTubeCatalogAndPlaybackManager(unittest.TestCase):
             "vrM2mrI83uk",
         )
 
+    def test_direct_video_item_uses_exact_url_and_thumbnail(self) -> None:
+        item = youtube_video_from_url("https://youtu.be/dQw4w9WgXcQ?si=share")
+        self.assertIsNotNone(item)
+        self.assertEqual(item["id"], "dQw4w9WgXcQ")
+        self.assertEqual(item["url"], "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        self.assertEqual(item["thumbnail"], "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")
+        self.assertEqual(item["category"], "direct")
+
     def test_search_youtube_videos_curated_fallback(self) -> None:
         res = search_youtube_videos("뉴진스")
         self.assertGreaterEqual(len(res), 3)
@@ -326,6 +367,14 @@ class TestYouTubeExecutorIntegration(unittest.TestCase):
         nj_intent = VoiceIntent(action=IntentAction.PLAY_YOUTUBE, query="뉴진스", display_query="뉴진스 뮤직비디오")
         self.assertIn("뉴진스 뮤직비디오", format_command_ack(nj_intent))
 
+        direct_intent = VoiceIntent(
+            action=IntentAction.PLAY_YOUTUBE,
+            query="https://youtu.be/dQw4w9WgXcQ",
+            display_query="YouTube 링크",
+            provider="youtube-url",
+        )
+        self.assertEqual(format_command_ack(direct_intent), "네, 유튜브 링크를 바로 재생할게요.")
+
         stop_intent = VoiceIntent(action=IntentAction.STOP_YOUTUBE)
         self.assertIn("유튜브 재생을 종료", format_command_ack(stop_intent))
 
@@ -435,6 +484,48 @@ class TestDaemonYouTubeEndpointsAndState(unittest.TestCase):
         self.assertTrue(res_stop.ok)
         self.assertFalse(self.ctrl.youtube.active)
         self.assertFalse(self.ctrl.display_state()["display"]["youtube_active"])
+
+    def test_direct_url_playback_skips_search_and_loads_only_requested_video(self) -> None:
+        intent = parse_command("https://youtu.be/dQw4w9WgXcQ")
+        with mock.patch("voice_control.daemon.search_youtube_videos") as mock_search, \
+             mock.patch.object(self.ctrl, "route_youtube_to_dac_if_available"), \
+             mock.patch.object(self.ctrl.events, "publish") as mock_publish:
+            res = self.ctrl.handle_youtube_intent(intent)
+
+        self.assertTrue(res.ok)
+        mock_search.assert_not_called()
+        self.assertEqual(len(self.ctrl.youtube.queue), 1)
+        self.assertEqual(self.ctrl.youtube.current_video()["id"], "dQw4w9WgXcQ")
+        self.assertEqual(self.ctrl.youtube.current_video()["category"], "direct")
+        play_event = next(call.args[0] for call in mock_publish.call_args_list if call.args[0].get("type") == "youtube_play")
+        self.assertEqual(play_event["videos"][0]["id"], "dQw4w9WgXcQ")
+        self.ctrl.handle_youtube_intent(VoiceIntent(action=IntentAction.STOP_YOUTUBE))
+
+    def test_youtube_play_endpoint_accepts_url(self) -> None:
+        server = VoiceHTTPServer(("127.0.0.1", 0), make_handler(self.ctrl))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            payload = json.dumps({"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}).encode("utf-8")
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{server.server_port}/youtube/play",
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with mock.patch("voice_control.daemon.search_youtube_videos") as mock_search, \
+                 mock.patch.object(self.ctrl, "route_youtube_to_dac_if_available"), \
+                 urllib.request.urlopen(req, timeout=3.0) as response:
+                body = json.loads(response.read().decode("utf-8"))
+            self.assertEqual(response.status, 200)
+            self.assertTrue(body["ok"])
+            self.assertEqual(body["details"]["youtube"]["current"]["id"], "dQw4w9WgXcQ")
+            mock_search.assert_not_called()
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3.0)
+        self.ctrl.handle_youtube_intent(VoiceIntent(action=IntentAction.STOP_YOUTUBE))
 
     def test_lms_client_youtube_helpers(self) -> None:
         client = LMSClient()

@@ -870,6 +870,11 @@ DISPLAY_HTML = r"""<!doctype html>
   function onYtStateChange(event) {
     const playBtn = document.getElementById("ytPlayBtn");
     if (event.data === (window.YT ? YT.PlayerState.ENDED : 0)) {
+      const cur = ytQueue[ytIndex];
+      if (cur && cur.category === "direct") {
+        closeYouTube(null, true);
+        return;
+      }
       // Continuous autoplay next video when current video ends!
       ytNext(null, true);
     } else if (event.data === (window.YT ? YT.PlayerState.PLAYING : 1)) {
@@ -892,6 +897,12 @@ DISPLAY_HTML = r"""<!doctype html>
   }
 
   function onYtError() {
+    const cur = ytQueue[ytIndex];
+    if (cur && cur.category === "direct") {
+      showSubtitle("info", "YouTube", "이 영상은 재생할 수 없습니다.", "링크를 확인해주세요", 3000);
+      closeYouTube(null, true);
+      return;
+    }
     // If embedding is disallowed or error occurs, skip to next video automatically
     showSubtitle("info", "YouTube", "다음 음악 영상으로 이동합니다.", "자동 건너뛰기", 2200);
     setTimeout(() => ytNext(null, true), 800);
@@ -979,13 +990,14 @@ DISPLAY_HTML = r"""<!doctype html>
     const cur = ytQueue[ytIndex];
     if (!cur) return;
     const isClassic = ytCategory === "classic" || cur.category === "classic";
+    const isDirect = cur.category === "direct";
     const tEl = document.getElementById("ytMainTitle");
     const sEl = document.getElementById("ytSubTitle");
     const qEl = document.getElementById("ytQueueBadge");
     const bEl = document.getElementById("ytBadgeText");
-    if (bEl) bEl.textContent = isClassic ? "🎻 CLASSIC" : "📺 K-POP MV";
+    if (bEl) bEl.textContent = isDirect ? "📺 YOUTUBE" : (isClassic ? "🎻 CLASSIC" : "📺 K-POP MV");
     if (tEl) tEl.textContent = cur.title || (isClassic ? "클래식 명곡 연주" : "K-POP 뮤직비디오");
-    if (sEl) sEl.textContent = cur.artist ? (cur.artist + (isClassic ? " · 명품 연주 연속 재생" : " · K-POP 연속 재생")) : "연속 재생 중";
+    if (sEl) sEl.textContent = isDirect ? "입력한 링크 재생" : (cur.artist ? (cur.artist + (isClassic ? " · 명품 연주 연속 재생" : " · K-POP 연속 재생")) : "연속 재생 중");
     if (qEl) qEl.textContent = "🔊 " + ytVolume + "% · " + (ytIndex + 1) + " / " + ytQueue.length;
   }
 
