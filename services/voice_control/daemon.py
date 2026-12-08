@@ -2545,7 +2545,7 @@ class VoiceController:
     def readiness(self) -> dict[str, Any]:
         health = self.health()
         lms_ready = bool(health.get("lms_connected"))
-        stt_ready = bool(health.get("local_stt", {}).get("available"))
+        stt_ready = bool(self.interpreter.local_stt_health(force_refresh=True).get("available"))
         ready = lms_ready and stt_ready
         return {
             "ok": ready,

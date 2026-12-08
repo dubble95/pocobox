@@ -19,6 +19,7 @@ class VoiceReadinessEndpointTest(unittest.TestCase):
             "lms_connected": lms,
             "local_stt": {"available": stt},
         }
+        controller.interpreter.local_stt_health.return_value = {"available": stt}
         controller.readiness = lambda: VoiceController.readiness(controller)
         handler_cls = make_handler(controller)
         handler = handler_cls.__new__(handler_cls)
