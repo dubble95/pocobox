@@ -537,9 +537,11 @@ def summarize_events(
     recommendations: list[str] = []
     for p, st in per_phrase_out.items():
         if st["fp"] >= 3 and (st["precision"] is not None and st["precision"] < 0.35):
-            recommendations.append(
-                f"호출어 '{p}'의 오탐이 많음 (정탐 {st['tp']} / 오탐 {st['fp']}, 정밀도 {st['precision']*100:.0f}%) -> 트리거 화이트리스트에서 제외 검토"
-            )
+            detail = f"호출어 '{p}'의 오탐이 많음 (정탐 {st['tp']} / 오탐 {st['fp']}, 정밀도 {st['precision']*100:.0f}%)"
+            if min(st["tp"], st["fp"]) >= MIN_TUNING_SAMPLES_PER_CLASS:
+                recommendations.append(f"{detail} -> 트리거 화이트리스트에서 제외 검토")
+            else:
+                recommendations.append(f"{detail} -> 정탐/오탐 각 {MIN_TUNING_SAMPLES_PER_CLASS}건 이상 수집 후 조정 검토")
     fp_snr_p90 = _percentile(fp_snr, 90)
     tp_snr_p10 = _percentile(tp_snr, 10)
     enough_snr_samples = (

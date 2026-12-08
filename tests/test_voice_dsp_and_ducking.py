@@ -653,6 +653,8 @@ class TestVoiceDSPAndDucking(unittest.TestCase):
 
         recommendations = summarize_events(events)["recommendations"]
         self.assertTrue(any("오탐이 많음" in item for item in recommendations))
+        self.assertTrue(any("수집 후 조정 검토" in item for item in recommendations))
+        self.assertFalse(any("트리거 화이트리스트" in item for item in recommendations))
         self.assertFalse(any("VOICE_WAKE_SNR_RATIO" in item for item in recommendations))
         self.assertFalse(any("VOICE_WAKE_MIN_CONF" in item for item in recommendations))
 
