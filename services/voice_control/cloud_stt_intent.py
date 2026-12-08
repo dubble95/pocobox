@@ -917,7 +917,7 @@ class HybridVoiceInterpreter:
             )
 
         b64 = base64.b64encode(wav_bytes).decode("ascii")
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.gemini_model}:generateContent?key={self.gemini_api_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.gemini_model}:generateContent"
         body = {
             "system_instruction": {"parts": [{"text": _build_system_prompt()}]},
             "contents": [
@@ -1001,7 +1001,7 @@ class HybridVoiceInterpreter:
                 contents.append({"role": r, "parts": [{"text": turn.get("text", "")}]})
         contents.append({"role": "user", "parts": [{"text": text}]})
 
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.gemini_model}:generateContent?key={self.gemini_api_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.gemini_model}:generateContent"
         body = {
             "system_instruction": {"parts": [{"text": _build_system_prompt(context)}]},
             "contents": contents,
@@ -1098,7 +1098,7 @@ class HybridVoiceInterpreter:
 
         if self.provider == "gemini" and self.gemini_api_key:
             b64 = base64.b64encode(wav_bytes).decode("ascii")
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.gemini_model}:generateContent?key={self.gemini_api_key}"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.gemini_model}:generateContent"
             sys_prompt = (
                 "You are a strictly literal Korean/English speech-to-text transcriber.\n"
                 "Rules:\n"
@@ -1201,7 +1201,7 @@ class HybridVoiceInterpreter:
                 if not allowed:
                     log.warning("Gemini quiz grading blocked by quota (%s)", reason)
                     return None
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.gemini_model}:generateContent?key={self.gemini_api_key}"
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.gemini_model}:generateContent"
                 body = {
                     "contents": [{"role": "user", "parts": [{"text": prompt}]}],
                     "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
@@ -1261,7 +1261,7 @@ class HybridVoiceInterpreter:
                 if not allowed:
                     log.warning("Gemini quiz question generation blocked by quota (%s)", reason)
                     return []
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.gemini_model}:generateContent?key={self.gemini_api_key}"
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.gemini_model}:generateContent"
                 body = {
                     "contents": [{"role": "user", "parts": [{"text": prompt}]}],
                     "generationConfig": {"temperature": 0.85, "responseMimeType": "application/json"},
@@ -1299,6 +1299,8 @@ class HybridVoiceInterpreter:
         timeout: float | None = None,
     ) -> dict[str, Any]:
         headers = {"Content-Type": "application/json"}
+        if urllib.parse.urlsplit(url).hostname == "generativelanguage.googleapis.com" and self.gemini_api_key:
+            headers["x-goog-api-key"] = self.gemini_api_key
         if extra_headers:
             headers.update(extra_headers)
 

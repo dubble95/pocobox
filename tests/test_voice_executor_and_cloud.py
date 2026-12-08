@@ -1228,6 +1228,36 @@ class TestGeminiOptimizationAndTelemetry(unittest.TestCase):
             self.assertEqual(contents[1]["parts"][0]["text"], "TIDAL [songs] 'Big Moe' 재생 시작")
             self.assertEqual(contents[2]["parts"][0]["text"], "아니 호두까기 인형 중 트래팍")
 
+    def test_gemini_http_uses_header_without_url_credentials(self) -> None:
+        interp = HybridVoiceInterpreter(provider="gemini", gemini_api_key="test-key")
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"ok": True}
+        session = MagicMock()
+        session.post.return_value = response
+        interp._session = session
+        url = "https://generativelanguage.googleapis.com/v1beta/models/test-model:generateContent"
+        interp._http_json(url, {"contents": []})
+        called_url = session.post.call_args.args[0]
+        headers = session.post.call_args.kwargs["headers"]
+        self.assertEqual(called_url, url)
+        self.assertNotIn("test-key", called_url)
+        self.assertEqual(headers["x-goog-api-key"], "test-key")
+
+    def test_gemini_urllib_fallback_uses_header_without_url_credentials(self) -> None:
+        interp = HybridVoiceInterpreter(provider="gemini", gemini_api_key="test-key")
+        interp._session = None
+        response = MagicMock()
+        response.read.return_value = b'{"ok": true}'
+        response.__enter__.return_value = response
+        url = "https://generativelanguage.googleapis.com/v1beta/models/test-model:generateContent"
+        with patch("urllib.request.urlopen", return_value=response) as mock_urlopen:
+            interp._http_json(url, {"contents": []})
+        request = mock_urlopen.call_args.args[0]
+        headers = {key.lower(): value for key, value in request.header_items()}
+        self.assertEqual(request.full_url, url)
+        self.assertNotIn("test-key", request.full_url)
+        self.assertEqual(headers["x-goog-api-key"], "test-key")
+
     def test_transcribe_local_audio_engine_parameter(self) -> None:
         """Verify engine selection in transcribe_local_audio."""
         interp = HybridVoiceInterpreter(
