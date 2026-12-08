@@ -61,6 +61,7 @@ UI_VERSION_PLACEHOLDER
 
 # Reject malformed configuration before replacing any installed files or
 # restarting services. These checks only read the staged deployment inputs.
+python3 -m compileall -q -f "${SRC}"
 if command -v docker >/dev/null 2>&1; then
   docker compose -f "${SRC}/docker-compose.yml" config -q
   docker compose -f "${SRC}/stt/docker-compose.yml" config -q
