@@ -2542,6 +2542,17 @@ class VoiceController:
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
+    def readiness(self) -> dict[str, Any]:
+        health = self.health()
+        lms_ready = bool(health.get("lms_connected"))
+        stt_ready = bool(health.get("local_stt", {}).get("available"))
+        ready = lms_ready and stt_ready
+        return {
+            "ok": ready,
+            "ready": ready,
+            "dependencies": {"lms": lms_ready, "stt": stt_ready},
+        }
+
     def health(self) -> dict[str, Any]:
         lms_ok = False
         players: list[dict[str, Any]] = []
@@ -2699,6 +2710,11 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
                 body = json.dumps(controller.health(), ensure_ascii=False).encode("utf-8")
                 self._send_bytes(200, body, "application/json; charset=utf-8", head_only=True)
                 return
+            if path == "/ready":
+                readiness = controller.readiness()
+                body = json.dumps(readiness, ensure_ascii=False).encode("utf-8")
+                self._send_bytes(200 if readiness["ready"] else 503, body, "application/json; charset=utf-8", head_only=True)
+                return
             self.send_response(404)
             self.send_header("Content-Length", "0")
             self.send_header("Connection", "close")
@@ -2708,6 +2724,10 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
             path = self.path.split("?", 1)[0]
             if path in ("/health", "/status"):
                 self._send_json(200, controller.health())
+                return
+            if path == "/ready":
+                readiness = controller.readiness()
+                self._send_json(200 if readiness["ready"] else 503, readiness)
                 return
             if path in ("/", "/display"):
                 self._send_bytes(200, DISPLAY_HTML.encode("utf-8"), "text/html; charset=utf-8")

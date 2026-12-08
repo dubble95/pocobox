@@ -65,8 +65,11 @@ ssh pocobox 'sudo systemctl restart pocobox-voice.service'
 > - 화면 밝기 / 자동 꺼짐 설정: `pocobox:/etc/pocobox/display.env`의 `DISPLAY_BRIGHTNESS` (`0~4095`, 기본 `1800`), `DISPLAY_POWER_MODE` (`auto` | `always_on`), `DISPLAY_IDLE_OFF_SEC` (기본 `10`초), `DISPLAY_TOUCH_WAKE_SEC` (기본 `15`초) 수정 후 `sudo systemctl restart pocobox-backlight.service`
 > - 기존 Phosh 모바일 데스크톱 복구: `ssh pocobox 'sudo /srv/pocobox/bin/restore-phosh-display.sh'`
    ```sh
-   # 상태 확인
+   # 프로세스 liveness 확인 (LMS/STT 장애 중에도 기존처럼 HTTP 200)
    curl -s http://pocobox.local:8765/health
+
+   # 필수 의존성 readiness 확인 (LMS와 로컬 STT가 모두 준비되면 200, 아니면 503)
+   curl -s -o /dev/null -w '%{http_code}\n' http://pocobox.local:8765/ready
 
    # 텍스트 명령 즉시 실행 (예: TIDAL 검색 재생)
    ssh pocobox 'pocobox-voice say "아이유 밤편지 틀어줘"'
