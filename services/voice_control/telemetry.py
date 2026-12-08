@@ -25,6 +25,7 @@ DEFAULT_TELEMETRY_PATH = "/srv/pocobox/logs/voice_telemetry.jsonl"
 DEFAULT_WAKE_CLIPS_DIR = "/srv/pocobox/logs/wake_clips"
 DEFAULT_COMMAND_CLIPS_DIR = "/srv/pocobox/logs/command_clips"
 MAX_LOG_BYTES = 10 * 1024 * 1024  # 10 MB rotation threshold
+MIN_TUNING_SAMPLES_PER_CLASS = 5
 
 
 def _percentile(values: list[float], pct: float) -> float | None:
@@ -541,14 +542,22 @@ def summarize_events(
             )
     fp_snr_p90 = _percentile(fp_snr, 90)
     tp_snr_p10 = _percentile(tp_snr, 10)
-    if fp_snr_p90 is not None and tp_snr_p10 is not None and fp_snr_p90 < tp_snr_p10:
+    enough_snr_samples = (
+        len(fp_snr) >= MIN_TUNING_SAMPLES_PER_CLASS
+        and len(tp_snr) >= MIN_TUNING_SAMPLES_PER_CLASS
+    )
+    if enough_snr_samples and fp_snr_p90 < tp_snr_p10:
         suggested_snr = round((fp_snr_p90 + tp_snr_p10) / 2.0, 2)
         recommendations.append(
             f"오탐 SNR p90({fp_snr_p90}) < 정탐 SNR p10({tp_snr_p10}) -> VOICE_WAKE_SNR_RATIO={suggested_snr} 상향 권장"
         )
     fp_conf_p90 = _percentile(fp_conf, 90)
     tp_conf_p10 = _percentile(tp_conf, 10)
-    if fp_conf_p90 is not None and tp_conf_p10 is not None and fp_conf_p90 < tp_conf_p10:
+    enough_conf_samples = (
+        len(fp_conf) >= MIN_TUNING_SAMPLES_PER_CLASS
+        and len(tp_conf) >= MIN_TUNING_SAMPLES_PER_CLASS
+    )
+    if enough_conf_samples and fp_conf_p90 < tp_conf_p10:
         suggested_conf = round((fp_conf_p90 + tp_conf_p10) / 2.0, 2)
         recommendations.append(
             f"오탐 신뢰도 p90({fp_conf_p90}) < 정탐 신뢰도 p10({tp_conf_p10}) -> VOICE_WAKE_MIN_CONF={suggested_conf} 조정 권장"

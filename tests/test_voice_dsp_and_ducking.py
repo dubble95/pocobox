@@ -600,9 +600,9 @@ class TestVoiceDSPAndDucking(unittest.TestCase):
             self.assertEqual(Path(moved).parent.name, "fp")
 
             # Record synthetic TP/FP distribution and verify statistical analyzer + recommendations
-            for _ in range(4):
+            for _ in range(5):
                 tel.record("wake_timeout_false_alarm", phrase="coco ya", music_playing=True, snr_ratio=1.3, confidence=0.65)
-            for _ in range(3):
+            for _ in range(5):
                 tel.record("wake_command_ok", phrase="poco ya", music_playing=True, snr_ratio=2.4, confidence=0.88, aec3_active=True, aec3_reduction_db=18.5)
             tel.record("wake_rejected_energy", phrase="poco ya", music_playing=True, snr_ratio=0.7)
 
@@ -618,13 +618,43 @@ class TestVoiceDSPAndDucking(unittest.TestCase):
             self.assertTrue(clips[0]["wav_exists"])
 
             summary = tel.summarize(hours=24.0)
-            self.assertEqual(summary["wake_true_positives"], 3)
-            self.assertEqual(summary["wake_false_alarms"], 4)
+            self.assertEqual(summary["wake_true_positives"], 5)
+            self.assertEqual(summary["wake_false_alarms"], 5)
             self.assertEqual(summary["wake_gates_rejected"], 1)
-            self.assertAlmostEqual(summary["wake_precision"], 3 / 7, places=3)
-            self.assertEqual(summary["by_phrase"]["coco ya"]["fp"], 4)
+            self.assertAlmostEqual(summary["wake_precision"], 0.5, places=3)
+            self.assertEqual(summary["by_phrase"]["coco ya"]["fp"], 5)
             self.assertTrue(any("coco ya" in r for r in summary["recommendations"]))
             self.assertTrue(any("VOICE_WAKE_SNR_RATIO" in r for r in summary["recommendations"]))
+            self.assertTrue(any("VOICE_WAKE_MIN_CONF" in r for r in summary["recommendations"]))
+
+    def test_telemetry_tuning_recommendations_require_representative_samples(self) -> None:
+        from voice_control.telemetry import summarize_events
+
+        events = [
+            {
+                "event": "wake_timeout_false_alarm",
+                "phrase": "poco ya",
+                "music_playing": True,
+                "snr_ratio": 3.0,
+                "confidence": 0.65,
+            }
+            for _ in range(10)
+        ]
+        events.extend(
+            {
+                "event": "wake_command_ok",
+                "phrase": "poco ya",
+                "music_playing": True,
+                "snr_ratio": 6.0,
+                "confidence": 0.9,
+            }
+            for _ in range(2)
+        )
+
+        recommendations = summarize_events(events)["recommendations"]
+        self.assertTrue(any("오탐이 많음" in item for item in recommendations))
+        self.assertFalse(any("VOICE_WAKE_SNR_RATIO" in item for item in recommendations))
+        self.assertFalse(any("VOICE_WAKE_MIN_CONF" in item for item in recommendations))
 
     def test_runtime_config_reset_defaults_restores_all_values(self) -> None:
         with mock.patch.dict(
