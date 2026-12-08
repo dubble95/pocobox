@@ -2,7 +2,7 @@
 
 ## 2026-12-08 후속 실험
 
-- TODO-2026-12-08 (D04): Gemini 3.1 Flash-Lite structured outputs를 **로컬 스키마·허용 intent 검증과 텍스트 전용 fallback을 유지한 상태**로 A/B. 현재 rule fast-path를 우회하는 비율, 스키마 위반률, `answer_qa`/`unknown` 오분류, 일일 호출 수와 RPM 제한 변화를 측정하고 오분류 증가나 불필요한 클라우드 호출 증가가 있으면 롤백.
+- TODO-2026-12-08 (D04): Gemini 3.1 Flash-Lite structured outputs를 **로컬 스키마·허용 intent 검증과 텍스트 전용 fallback을 유지한 상태**로 A/B. 현재 rule fast-path를 우회하는 비율, 스키마 위반률, `answer_qa`/`unknown` 오분류, 일일 호출 수와 RPM 제한 변화를 측정하고 오분류 증가나 불필요한 클라우드 호출 증가가 있으면 롤백. — 2026-12-08 실기기에서 rule fast-path 163/169(96.45%)와 잔여 meaningful cloud 후보 2건을 확인했고, 현행 2회 재시도 정책으로 baseline/candidate 각 6쌍을 호출했으나 양쪽 모두 성공 0/6(503 high demand 및 12초 read timeout)였다. 성공 응답이 없어 스키마 위반·오분류·지연을 비교할 수 없으므로 **blocked**로 보류했고 운영 코드·한도·인증은 변경하지 않았다. Gemini 3.1 Flash-Lite의 정상 응답이 복구된 뒤 동일 paired 실험을 재개해야 한다.
 - TODO-2026-12-08 (D05): `/health` liveness와 LMS/STT 필수 의존성 readiness를 분리하는 후보를 실기기에서 검증. 현재 `/health` 항상 200 동작의 호출자를 먼저 확인하고, 기존 `/health` 하위호환을 유지하면서 별도 readiness 경로를 추가할지 결정. 정상/의존성 장애 주입 시 상태 코드·복구·서비스 재시작 정책을 확인하기 전 systemd 자동 재시작에는 연결하지 말 것.
 - TODO-2026-12-08 (D06): 대시보드 hidden 탭에서만 10초 telemetry/music 폴링을 멈추는 Page Visibility API 후보를 측정. SSE·화면 표시·재노출 즉시 갱신은 유지하고 kiosk/일반 브라우저에서 CPU·HTTP 요청 수·I/O 감소와 표시 신선도를 비교. 실측 이득이 없으면 적용하지 말 것.
 - TODO-2026-12-08 (D08): 배포 전 staged Python `compileall` 게이트 후보를 대상 Python 3.14와 동일한 환경에서 검증. 정상 파일 통과와 의도적 구문 오류 거부, 실패 시 기존 서비스 무중단을 확인한 뒤에만 배포 스크립트에 추가하고 전체 오프라인 테스트를 유지.
