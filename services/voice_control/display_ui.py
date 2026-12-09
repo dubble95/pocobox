@@ -815,6 +815,7 @@ DISPLAY_HTML = r"""<!doctype html>
   let ytDirectErrorCount = 0;
   let ytMediaStartedOnce = false;
   let ytPendingPumps = 0;
+  let ytMediaSeq = 0;
 
   function loadYouTubeIframeApi() {
     if (window.YT && window.YT.Player) {
@@ -1000,9 +1001,16 @@ DISPLAY_HTML = r"""<!doctype html>
     if (!force && sig === ytLastProgressSig) return;
     ytLastProgressSig = sig;
     reportYtMediaIssue("progress", sig);
+    // Watchdog: some engines never fire `ended` when MSE duration drifts past
+    // the last buffered frame. Advance manually once all pumps are done.
+    if (!v.paused && state.rs < 3 && state.vb > 0 && v.currentTime >= state.vb - 0.6 && ytPendingPumps <= 0) {
+      reportYtMediaIssue("stalled-at-end", sig);
+      ytNext(null, true);
+    }
   }
 
-  function finishYtMediaPump() {
+  function finishYtMediaPump(seq) {
+    if (seq !== ytMediaSeq) return;
     ytPendingPumps -= 1;
     if (ytPendingPumps > 0 || !ytMse || ytMse.readyState !== "open") return;
     try {
@@ -1049,14 +1057,15 @@ DISPLAY_HTML = r"""<!doctype html>
           v.play().catch((err) => reportYtMediaIssue("video-play-rejected", err && (err.name + ": " + err.message)));
         };
         const vidParam = "?vid=" + encodeURIComponent(cur.id) + "&kind=";
+        const seq = ++ytMediaSeq;
         ytPendingPumps = 0;
         const startPump = (kind, sourceBuffer, tag) => {
           ytPendingPumps += 1;
           pumpMseBuffer("/youtube/media" + vidParam + kind, sourceBuffer).then(() => {
-            finishYtMediaPump();
+            finishYtMediaPump(seq);
           }).catch((err) => {
             reportYtMediaIssue("pump-" + tag, err && err.message);
-            finishYtMediaPump();
+            finishYtMediaPump(seq);
             onYtMediaError();
           });
         };
