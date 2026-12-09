@@ -7,9 +7,12 @@ and seamless continuous video playback state tracking.
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import random
 import re
+import subprocess
 from typing import Any
 import urllib.parse
 
@@ -591,7 +594,15 @@ def extract_youtube_url(text: str) -> str | None:
             elif len(path_parts) >= 2 and path_parts[0].lower() in {"shorts", "live", "embed", "v"}:
                 video_id = path_parts[1]
         if video_id and _YOUTUBE_VIDEO_ID_RE.fullmatch(video_id):
-            return f"https://www.youtube.com/watch?v={video_id}"
+            params = urllib.parse.parse_qs(parsed.query)
+            canonical: dict[str, str] = {"v": video_id}
+            playlist_id = params.get("list", [""])[0].strip()
+            if re.fullmatch(r"[a-zA-Z0-9_-]+", playlist_id):
+                canonical["list"] = playlist_id
+                raw_index = params.get("index", [""])[0]
+                if raw_index.isdigit() and int(raw_index) > 0:
+                    canonical["index"] = str(int(raw_index))
+            return f"https://www.youtube.com/watch?{urllib.parse.urlencode(canonical)}"
     return None
 
 
@@ -600,7 +611,10 @@ def youtube_video_from_url(text: str) -> dict[str, Any] | None:
     url = extract_youtube_url(text)
     if not url:
         return None
-    video_id = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["v"][0]
+    params = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    video_id = params["v"][0]
+    playlist_id = params.get("list", [""])[0]
+    raw_index = params.get("index", ["1"])[0]
     return {
         "id": video_id,
         "title": "YouTube 동영상",
@@ -608,7 +622,91 @@ def youtube_video_from_url(text: str) -> dict[str, Any] | None:
         "category": "direct",
         "thumbnail": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
         "url": url,
+        "playlist_id": playlist_id,
+        "playlist_index": max(0, int(raw_index) - 1) if raw_index.isdigit() else 0,
     }
+
+
+def youtube_lms_url(video_id: str) -> str:
+    return f"youtube://www.youtube.com/v/{video_id}"
+
+
+def fetch_youtube_autoplay(video: dict[str, Any], limit: int = 40) -> list[dict[str, Any]]:
+    """Resolve a video's YouTube mix into LMS-playable items without embedding."""
+    video_id = str(video.get("id") or "").strip()
+    if not _YOUTUBE_VIDEO_ID_RE.fullmatch(video_id):
+        return [video] if video else []
+    limit = max(2, min(100, int(limit)))
+    playlist_id = str(video.get("playlist_id") or f"RD{video_id}")
+    source_url = str(video.get("url") or f"https://www.youtube.com/watch?v={video_id}")
+    if "list=" not in source_url:
+        source_url += f"&list={playlist_id}"
+
+    custom_binary = os.environ.get("YOUTUBE_YTDLP_BINARY", "").strip()
+    if custom_binary:
+        command = [custom_binary]
+    else:
+        command = [
+            "docker",
+            "exec",
+            os.environ.get("YOUTUBE_LMS_CONTAINER", "pocobox-lms"),
+            os.environ.get(
+                "YOUTUBE_YTDLP_PATH",
+                "/config/cache/InstalledPlugins/Plugins/YouTube/Bin/yt-dlp_linux_aarch64",
+            ),
+        ]
+    command += [
+        "--flat-playlist",
+        "--playlist-end",
+        str(limit),
+        "--dump-single-json",
+        "--no-warnings",
+        source_url,
+    ]
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=float(os.environ.get("YOUTUBE_YTDLP_TIMEOUT", "25")),
+            check=False,
+        )
+        if result.returncode != 0:
+            log.warning("YouTube mix extraction failed: %s", (result.stderr or "")[-300:].strip())
+            return [{**video, "playlist_id": playlist_id}]
+        payload = json.loads(result.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        log.warning("YouTube mix extraction unavailable: %s", exc)
+        return [{**video, "playlist_id": playlist_id}]
+
+    entries: list[dict[str, Any]] = []
+    for index, entry in enumerate(payload.get("entries") or []):
+        entry_id = str(entry.get("id") or "").strip()
+        if not _YOUTUBE_VIDEO_ID_RE.fullmatch(entry_id):
+            continue
+        entries.append({
+            "id": entry_id,
+            "title": str(entry.get("title") or "YouTube 동영상"),
+            "artist": str(entry.get("uploader") or entry.get("channel") or ""),
+            "category": "direct",
+            "thumbnail": f"https://i.ytimg.com/vi/{entry_id}/hqdefault.jpg",
+            "url": f"https://www.youtube.com/watch?v={entry_id}",
+            "duration": entry.get("duration"),
+            "playlist_id": playlist_id,
+            "playlist_index": index,
+        })
+    if not entries:
+        return [{**video, "playlist_id": playlist_id}]
+
+    start = next((i for i, item in enumerate(entries) if item["id"] == video_id), None)
+    if start is not None:
+        entries = entries[start:]
+    if entries[0]["id"] == video_id:
+        first = {**video, **entries[0], "url": video.get("url") or entries[0]["url"]}
+        entries[0] = first
+    else:
+        entries.insert(0, {**video, "playlist_id": playlist_id})
+    return entries[:limit]
 
 
 def extract_video_id_from_url_or_thumb(url: str) -> str | None:

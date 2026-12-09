@@ -215,6 +215,32 @@ fi
 # when the pinned image and settings are already current.
 if command -v docker >/dev/null 2>&1; then
   (cd /srv/pocobox/lms && docker compose up -d)
+  # The LMS image has no Python interpreter; use its standalone ARM64 yt-dlp
+  # binary so direct YouTube links can play without an iframe.
+  python3 - <<'PY'
+import json
+import time
+import urllib.request
+
+payload = json.dumps({
+    "id": 1,
+    "method": "slim.request",
+    "params": ["", ["pref", "plugin.youtube:yt_dlp", "yt-dlp_linux_aarch64"]],
+}).encode("utf-8")
+for _ in range(20):
+    try:
+        request = urllib.request.Request(
+            "http://127.0.0.1:9000/jsonrpc.js",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=2.0) as response:
+            response.read()
+        break
+    except Exception:
+        time.sleep(1.0)
+PY
 fi
 
 rm -rf "${SRC}"

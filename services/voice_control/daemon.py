@@ -78,8 +78,10 @@ from voice_control.weather import get_default_location  # noqa: E402
 from voice_control.youtube import (  # noqa: E402
     YouTubePlaybackManager,
     extract_youtube_url,
+    fetch_youtube_autoplay,
     get_kpop_playlist,
     search_youtube_videos,
+    youtube_lms_url,
     youtube_video_from_url,
 )
 
@@ -251,13 +253,16 @@ class VoiceController:
         self.player_name = os.environ.get("PLAYER_NAME", "pocobox")
         self.enable_tidal_autoplay = _env_bool("ENABLE_TIDAL_AUTOPLAY", True)
         self.youtube = YouTubePlaybackManager()
+        self.youtube_lms_active = False
+        self.youtube_lms_videos: list[dict[str, Any]] = []
+        self._youtube_lms_generation = 0
         self.executor = VoiceExecutor(
             self.lms,
             player_name=self.player_name,
             auto_queue_radio=self.enable_tidal_autoplay,
             is_dac_mode_fn=self.is_dac_mode,
             youtube_handler=self.handle_youtube_intent,
-            is_youtube_active_fn=lambda: self.youtube.active,
+            is_youtube_active_fn=lambda: self.youtube.active or self.youtube_lms_active,
             switch_output_handler=self.handle_switch_output,
             ensure_player_running_fn=self._ensure_squeezelite_running,
         )
@@ -2079,6 +2084,143 @@ class VoiceController:
             latency_ms=round((time.monotonic() - t0) * 1000.0, 1),
         )
 
+    def _youtube_lms_state(self) -> dict[str, Any]:
+        return {
+            "active": self.youtube_lms_active,
+            "playing": self.youtube_lms_active,
+            "backend": "lms",
+            "query": self.youtube_lms_videos[0].get("url", "") if self.youtube_lms_videos else "",
+            "index": 0,
+            "total": len(self.youtube_lms_videos),
+            "current": self.youtube_lms_videos[0] if self.youtube_lms_videos else None,
+            "videos": list(self.youtube_lms_videos),
+        }
+
+    def _append_youtube_lms_videos(self, player_id: str, videos: list[dict[str, Any]], generation: int) -> int:
+        added = 0
+        for item in videos:
+            if generation != self._youtube_lms_generation or not self.youtube_lms_active:
+                break
+            video_id = str(item.get("id") or "")
+            if not video_id:
+                continue
+            try:
+                self.lms.call(player_id, ["playlist", "add", youtube_lms_url(video_id)])
+                self.youtube_lms_videos.append(item)
+                added += 1
+            except Exception as exc:
+                log.warning("Failed to append YouTube autoplay item %s: %s", video_id, exc)
+                break
+        return added
+
+    def _youtube_lms_autoplay_worker(self, player_id: str, video: dict[str, Any], generation: int) -> None:
+        """Keep the LMS queue fed from the YouTube mix, including near its end."""
+        videos = fetch_youtube_autoplay(video, limit=40)
+        if generation != self._youtube_lms_generation or not self.youtube_lms_active:
+            return
+        if len(videos) > 1:
+            self._append_youtube_lms_videos(player_id, videos[1:], generation)
+        else:
+            log.warning("YouTube autoplay mix returned no additional videos")
+            return
+
+        while generation == self._youtube_lms_generation and self.youtube_lms_active:
+            time.sleep(15.0)
+            if generation != self._youtube_lms_generation or not self.youtube_lms_active:
+                return
+            try:
+                status = self.lms.player_status(player_id)
+                total = int(status.get("playlist_tracks") or 0)
+                index = int(status.get("playlist_cur_index") or 0)
+                if not total or total - index > 5:
+                    continue
+                last = self.youtube_lms_videos[-1] if self.youtube_lms_videos else video
+                more = fetch_youtube_autoplay(last, limit=30)
+                recent_ids = {str(item.get("id")) for item in self.youtube_lms_videos[-20:]}
+                additions = [item for item in more[1:] if item.get("id") not in recent_ids]
+                if not additions:
+                    additions = more[1:]
+                self._append_youtube_lms_videos(player_id, additions, generation)
+            except Exception as exc:
+                log.debug("YouTube autoplay queue refresh failed: %s", exc)
+
+    def _play_direct_youtube_lms(self, intent: VoiceIntent, video: dict[str, Any], t0: float) -> ExecutionResult:
+        """Play a direct link through LMS/yt-dlp instead of an embed-restricted iframe."""
+        self.youtube.stop()
+        self._youtube_lms_generation += 1
+        generation = self._youtube_lms_generation
+        self.youtube_lms_active = True
+        self.youtube_lms_videos = [video]
+        try:
+            self.release_youtube_from_dac()
+            player_id = self.lms.resolve_player_id(self.player_name)
+            self.lms.youtube_play(player_id, video["id"])
+        except Exception as exc:
+            self.youtube_lms_active = False
+            return ExecutionResult(
+                ok=False,
+                action=intent.action,
+                message=f"유튜브 로컬 재생을 시작하지 못했습니다: {exc}",
+                intent=intent.to_dict(),
+                latency_ms=round((time.monotonic() - t0) * 1000.0, 1),
+            )
+
+        if _env_bool("YOUTUBE_LMS_AUTOPLAY", True):
+            threading.Thread(
+                target=self._youtube_lms_autoplay_worker,
+                args=(player_id, video, generation),
+                name="youtube-lms-autoplay",
+                daemon=True,
+            ).start()
+        self._wake_display(30.0)
+        self.events.publish({
+            "type": "youtube_lms_play",
+            "video": video,
+            "backend": "lms",
+            "ts": time.time(),
+        })
+        return ExecutionResult(
+            ok=True,
+            action=intent.action,
+            message="유튜브 링크를 임베딩 없이 재생합니다. 다음 추천 영상도 자동으로 이어집니다.",
+            intent=intent.to_dict(),
+            details={"youtube": self._youtube_lms_state(), "backend": "lms"},
+            latency_ms=round((time.monotonic() - t0) * 1000.0, 1),
+        )
+
+    def _handle_lms_youtube_control(self, intent: VoiceIntent, dry_run: bool) -> ExecutionResult:
+        act = intent.action
+        if dry_run:
+            return ExecutionResult(ok=True, action=act, message="유튜브 로컬 재생 제어 확인(dry-run)")
+        try:
+            player_id = self.lms.resolve_player_id(self.player_name)
+            if act == IntentAction.PAUSE:
+                self.lms.pause(player_id, 1)
+                message = "유튜브 재생을 일시정지했습니다."
+            elif act == IntentAction.RESUME:
+                self.lms.play(player_id)
+                message = "유튜브 재생을 다시 시작합니다."
+            elif act == IntentAction.NEXT:
+                self.lms.next_track(player_id)
+                message = "다음 유튜브 영상으로 넘어갑니다."
+            elif act == IntentAction.PREVIOUS:
+                self.lms.prev_track(player_id)
+                message = "이전 유튜브 영상으로 돌아갑니다."
+            elif act == IntentAction.NOW_PLAYING:
+                info = self.lms.now_playing(player_id)
+                return ExecutionResult(
+                    ok=True,
+                    action=act,
+                    message=format_now_playing_response(info, language=intent.language),
+                    intent=intent.to_dict(),
+                    details={"now_playing": info, "youtube": self._youtube_lms_state()},
+                )
+            else:
+                return ExecutionResult(ok=False, action=act, message="지원하지 않는 유튜브 명령입니다.")
+            return ExecutionResult(ok=True, action=act, message=message, intent=intent.to_dict())
+        except Exception as exc:
+            return ExecutionResult(ok=False, action=act, message=f"유튜브 재생 제어 실패: {exc}", intent=intent.to_dict())
+
     def handle_youtube_intent(self, intent: VoiceIntent, dry_run: bool = False) -> ExecutionResult:
         """Handle YouTube and continuous K-Pop music video streaming commands."""
         t0 = time.monotonic()
@@ -2102,6 +2244,12 @@ class VoiceController:
                     latency_ms=round((time.monotonic() - t0) * 1000.0, 1),
                 )
 
+            if direct_video:
+                return self._play_direct_youtube_lms(intent, direct_video, t0)
+
+            self.youtube_lms_active = False
+            self._youtube_lms_generation += 1
+
             # Pause LMS playback so audio does not clash
             try:
                 pid = self.lms.resolve_player_id(self.player_name)
@@ -2112,8 +2260,7 @@ class VoiceController:
             # Route YouTube/browser audio through external USB DAC if present
             self.route_youtube_to_dac_if_available()
 
-            # A direct link is already an exact playable item; do not turn it into a search.
-            videos = [direct_video] if direct_video else search_youtube_videos(query, lms_client=self.lms, player_id=self.player_name)
+            videos = search_youtube_videos(query, lms_client=self.lms, player_id=self.player_name)
             self.youtube.load_queue(videos, query=query, start_index=0)
             self._wake_display(30.0)
 
@@ -2129,7 +2276,7 @@ class VoiceController:
 
             cur = self.youtube.current_video()
             cur_title = cur.get("title", "") if cur else disp_query
-            message = "유튜브 링크를 바로 재생합니다." if direct_video else f"유튜브 '{cur_title}' 재생 시작 (연속 재생 {len(videos)}곡)"
+            message = f"유튜브 '{cur_title}' 재생 시작 (연속 재생 {len(videos)}곡)"
             return ExecutionResult(
                 ok=True,
                 action=act,
@@ -2142,8 +2289,18 @@ class VoiceController:
         if act == IntentAction.STOP_YOUTUBE:
             if dry_run:
                 return ExecutionResult(ok=True, action=act, message="유튜브 재생 종료 확인(dry-run)")
+            was_lms = self.youtube_lms_active
+            self.youtube_lms_active = False
+            self._youtube_lms_generation += 1
             self.youtube.stop()
-            self.release_youtube_from_dac()
+            if was_lms:
+                try:
+                    player_id = self.lms.resolve_player_id(self.player_name)
+                    self.lms.pause(player_id, 1)
+                except Exception as exc:
+                    log.debug("Failed to pause LMS YouTube playback: %s", exc)
+            else:
+                self.release_youtube_from_dac()
             self.events.publish({"type": "youtube_cmd", "cmd": "stop", "ts": time.time()})
             return ExecutionResult(
                 ok=True,
@@ -2152,6 +2309,15 @@ class VoiceController:
                 intent=intent.to_dict(),
                 latency_ms=round((time.monotonic() - t0) * 1000.0, 1),
             )
+
+        if self.youtube_lms_active and act in (
+            IntentAction.PAUSE,
+            IntentAction.RESUME,
+            IntentAction.NEXT,
+            IntentAction.PREVIOUS,
+            IntentAction.NOW_PLAYING,
+        ):
+            return self._handle_lms_youtube_control(intent, dry_run)
 
         if act == IntentAction.QUEUE_NEXT:
             if dry_run:
@@ -2310,6 +2476,7 @@ class VoiceController:
             "battery": _read_battery_status(),
             "voice": voice_info,
             "youtube": self.youtube.to_dict(),
+            "youtube_lms": self._youtube_lms_state(),
             "quiz": self.quiz.public_state(),
         }
 
@@ -2670,7 +2837,8 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
                 self._send_json(200, {"ok": True, "videos": search_youtube_videos(q, lms_client=controller.lms, player_id=controller.player_name)})
                 return
             if path == "/youtube/state":
-                self._send_json(200, {"ok": True, "state": controller.youtube.to_dict()})
+                state = controller._youtube_lms_state() if controller.youtube_lms_active else controller.youtube.to_dict()
+                self._send_json(200, {"ok": True, "state": state})
                 return
             if path == "/learning/entries":
                 learner = controller.interpreter.adaptive_learner if controller.interpreter else None

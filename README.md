@@ -20,7 +20,7 @@
 
 ### 1. 상시 호스트 기반 Lyrion Music Server (LMS · TIDAL · YouTube)
 - **호스트 네트워크 Docker 컨테이너 (`:9000`)**: SlimProto(`3483`), Web UI(`9000`), CLI(`9090`), mDNS가 브릿지 오버헤드 없이 네이티브 직결됩니다.
-- **TIDAL & YouTube 완벽 지원**: TIDAL 공식 플러그인(OAuth 기기 인증), My Mix, 트랙 라디오(DSTM), K-pop/클래식 공식 뮤직비디오 스트리밍을 지원합니다. 대시보드 명령 입력란이나 `/voice/text`에 YouTube 영상 링크를 넣으면 검색 없이 해당 영상을 바로 재생합니다.
+- **TIDAL & YouTube 완벽 지원**: TIDAL 공식 플러그인(OAuth 기기 인증), My Mix, 트랙 라디오(DSTM), K-pop/클래식 공식 뮤직비디오 스트리밍을 지원합니다. 대시보드 명령 입력란이나 `/voice/text`에 YouTube 영상 링크를 넣으면 검색 없이 해당 영상을 재생합니다. 링크는 **iframe 없이 LMS + standalone yt-dlp 오디오 경로**로 재생하며, `list=RD…` 믹스와 추천 영상을 LMS 대기열에 자동으로 이어 붙입니다.
 - **네이티브 Squeezelite 플레이어**: C 소스로 직접 빌드된 경량 데몬으로 ALSA Bit-perfect 직결, DSD, SoXR VHQ 리샘플링, Opus, SSL 스트리밍을 제공합니다.
 
 ### 2. USB DAC 핫플러그 감지 & Bit-Perfect 자동 이어재생

@@ -1382,6 +1382,13 @@ DISPLAY_HTML = r"""<!doctype html>
       return;
     }
 
+    if (ev.type === "youtube_lms_play") {
+      closeYouTube(null, false);
+      showSubtitle("ok", "YouTube", "임베딩 없이 로컬 재생 중", "다음 추천 영상 자동 재생", 2200);
+      refresh();
+      return;
+    }
+
     if (ev.type === "youtube_cmd") {
       if (ev.cmd === "stop") {
         closeYouTube(null, false);
