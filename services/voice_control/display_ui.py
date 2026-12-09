@@ -839,6 +839,9 @@ DISPLAY_HTML = r"""<!doctype html>
     return ytVideoMode && !!ytVideoEl;
   }
 
+  let ytProgressTimer = null;
+  let ytLastProgressSig = "";
+
   function reportYtMediaIssue(reason, detail) {
     try {
       fetch("/youtube/debug", {
@@ -850,6 +853,8 @@ DISPLAY_HTML = r"""<!doctype html>
   }
 
   function destroyYtVideoEl() {
+    clearInterval(ytProgressTimer);
+    ytProgressTimer = null;
     if (ytVideoEl) {
       try {
         ytVideoEl.pause();
@@ -960,10 +965,40 @@ DISPLAY_HTML = r"""<!doctype html>
     v.addEventListener("error", () => {
       onYtMediaError();
     });
+    v.addEventListener("waiting", () => reportYtProgress(true));
+    v.addEventListener("stalled", () => reportYtProgress(true));
     wrap.appendChild(v);
     ytVideoEl = v;
     ytVideoMode = true;
+    clearInterval(ytProgressTimer);
+    ytLastProgressSig = "";
+    ytProgressTimer = setInterval(() => reportYtProgress(false), 5000);
     return v;
+  }
+
+  function bufferedEnd(sb) {
+    try {
+      return sb && sb.buffered.length ? Number(sb.buffered.end(sb.buffered.length - 1).toFixed(1)) : -1;
+    } catch (_) {
+      return -1;
+    }
+  }
+
+  function reportYtProgress(force) {
+    const v = ytVideoEl;
+    if (!v) return;
+    const state = {
+      t: Number(v.currentTime.toFixed(1)),
+      paused: v.paused,
+      rs: v.readyState,
+      vb: bufferedEnd(ytSbVideo),
+      ab: bufferedEnd(ytSbAudio),
+      updating: Boolean((ytSbVideo && ytSbVideo.updating) || (ytSbAudio && ytSbAudio.updating))
+    };
+    const sig = JSON.stringify(state);
+    if (!force && sig === ytLastProgressSig) return;
+    ytLastProgressSig = sig;
+    reportYtMediaIssue("progress", sig);
   }
 
   function startYtMediaMse(cur, info) {
