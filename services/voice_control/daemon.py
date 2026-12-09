@@ -128,6 +128,68 @@ def _read_audio_output_label() -> str:
     return "🔊 내장 스피커"
 
 
+_BATTERY_SYSFS = Path("/sys/class/power_supply/battery")
+_BATTERY_CACHE_TTL = 10.0
+_battery_cache: tuple[float, dict[str, Any]] | None = None
+_battery_cache_lock = threading.Lock()
+
+
+def _read_sysfs_int(path: Path) -> int | None:
+    try:
+        return int(path.read_text(encoding="utf-8", errors="ignore").strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _read_sysfs_str(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="ignore").strip()
+    except OSError:
+        return ""
+
+
+def _read_battery_status(base: str | os.PathLike[str] | None = None) -> dict[str, Any]:
+    """Read battery capacity/status from sysfs (POCO F1 power_supply), cached ~10s.
+
+    A ``base`` override (used by tests) bypasses the cache entirely.
+    """
+    global _battery_cache
+    now = time.monotonic()
+    if base is None:
+        with _battery_cache_lock:
+            if _battery_cache is not None and now - _battery_cache[0] < _BATTERY_CACHE_TTL:
+                return dict(_battery_cache[1])
+    root = Path(base) if base is not None else _BATTERY_SYSFS
+    info: dict[str, Any] = {"available": False}
+    if root.is_dir():
+        capacity = _read_sysfs_int(root / "capacity")
+        status = _read_sysfs_str(root / "status")
+        if capacity is not None:
+            info["available"] = True
+            info["capacity"] = capacity
+            info["status"] = status or "unknown"
+            temp = _read_sysfs_int(root / "temp")
+            if temp is not None:
+                info["temp_c"] = round(temp / 10.0, 1)
+            current = _read_sysfs_int(root / "current_now")
+            if current is not None:
+                info["current_ma"] = round(current / 1000.0)
+            voltage = _read_sysfs_int(root / "voltage_now")
+            if voltage is not None:
+                info["voltage_mv"] = round(voltage / 1000.0)
+            full = _read_sysfs_int(root / "charge_full")
+            design = _read_sysfs_int(root / "charge_full_design")
+            if full and design:
+                info["health_pct"] = min(100, int(round(full / design * 100)))
+            cycles = _read_sysfs_int(root / "cycle_count")
+            if cycles:
+                info["cycle_count"] = cycles
+    if base is None:
+        with _battery_cache_lock:
+            _battery_cache = (now, info)
+    return dict(info)
+
+
 class EventHub:
     """Thread-safe Server-Sent Events pub/sub hub for instant live subtitles on the display."""
 
@@ -2224,6 +2286,7 @@ class VoiceController:
             "audio_output_label": _read_audio_output_label(),
             "audio_output_mode": "usb_dac" if self.is_dac_mode() else "speaker",
             "dac_fixed_volume": self.is_dac_mode(),
+            "battery": _read_battery_status(),
             "voice": voice_info,
             "youtube": self.youtube.to_dict(),
             "quiz": self.quiz.public_state(),
