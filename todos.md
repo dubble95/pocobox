@@ -8,4 +8,3 @@
 ## 2026-12-09 후속 실험
 
 - TODO-2026-12-09 (D10): Firefox ESR 153.9.0 보안 패치를 **Alpine v3.24/aarch64 공식 패키지로만** 업데이트. Mozilla `mfsa2026-138`은 high impact 수정 다수를 포함하지만, 2026-12-09 기준 공식 v3.24 패키지와 기기 `apk policy` 모두 153.8.0-r0만 제공해 **blocked**다. v3.25 저장소 혼용·수동 tarball 설치·OS 전체 업그레이드는 금지한다. 공식 v3.24에 153.9.0-r0 이상이 배포되면 동일 ESR 패키지만 업데이트하고 kiosk 자동 기동, `/display` Now Playing·SSE, `/dashboard`, 터치/회전, Firefox/cage 자동 복구를 검증한다.
-- TODO-2026-12-09 (D11): TEN VAD `v1.0-ONNX`를 기존 sherpa-onnx 2.0.3에서 **shadow-only**로 평가. 현행 dynamic post-duck `wake_cmd_floor`를 유지한 채 같은 실마이크 명령·TV·음악-only·무음 표본에서 명령 action 동일성, STT 목표 문구 보존, TV/음악 false activation, 명령 종료 p50/p95, 추론 CPU·RSS를 비교한다. Silero에서 발생한 `next`→`unknown` 같은 회귀가 1건이라도 있으면 기각하고, 운영 VAD·모델·의존성은 직접 교체하지 않는다. 공식 모델 라이선스와 sherpa의 TEN VAD pitch feature 제한도 함께 기록한다.
