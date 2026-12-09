@@ -891,7 +891,7 @@ DISPLAY_HTML = r"""<!doctype html>
   }
 
   function pumpMseBuffer(url, sourceBuffer) {
-    return fetch(url).then(resp => {
+    return fetch(url, { headers: { "Range": "bytes=0-" } }).then(resp => {
       if (!resp.ok || !resp.body) throw new Error("media fetch " + resp.status);
       const reader = resp.body.getReader();
       const pumpChunk = (chunk) => {
