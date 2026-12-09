@@ -807,6 +807,13 @@ DISPLAY_HTML = r"""<!doctype html>
   let ytControlsTimer = null;
   let ytCategory = "all";
   let ytVolume = 100;
+  let ytVideoEl = null;
+  let ytVideoMode = false;
+  let ytMse = null;
+  let ytSbVideo = null;
+  let ytSbAudio = null;
+  let ytDirectErrorCount = 0;
+  let ytMediaStartedOnce = false;
 
   function loadYouTubeIframeApi() {
     if (window.YT && window.YT.Player) {
@@ -828,7 +835,226 @@ DISPLAY_HTML = r"""<!doctype html>
     }
   };
 
+  function isYtVideo() {
+    return ytVideoMode && !!ytVideoEl;
+  }
+
+  function destroyYtVideoEl() {
+    if (ytVideoEl) {
+      try {
+        ytVideoEl.pause();
+        ytVideoEl.removeAttribute("src");
+        if (ytVideoEl.load) ytVideoEl.load();
+      } catch (_) {}
+      ytVideoEl.remove();
+      ytVideoEl = null;
+    }
+    ytVideoMode = false;
+    ytMse = null;
+    ytSbVideo = null;
+    ytSbAudio = null;
+    const playerEl = document.getElementById("ytPlayer");
+    if (playerEl) playerEl.style.display = "";
+  }
+
+  async function fetchYtStreamInfo(cur) {
+    if (!cur) return null;
+    if (cur.stream) return cur.stream;
+    try {
+      const r = await fetch("/youtube/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: cur.id })
+      });
+      if (r.ok) {
+        const j = await r.json();
+        if (j && (j.muxed_url || j.video_url)) {
+          cur.stream = j;
+          if (j.title) cur.title = j.title;
+          if (j.artist) cur.artist = j.artist;
+          if (j.duration) cur.duration = j.duration;
+          return j;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function pumpMseBuffer(url, sourceBuffer) {
+    return fetch(url).then(resp => {
+      if (!resp.ok || !resp.body) throw new Error("media fetch " + resp.status);
+      const reader = resp.body.getReader();
+      const pumpChunk = (chunk) => {
+        if (!chunk) return Promise.resolve();
+        return new Promise((resolve, reject) => {
+          const onEnd = () => {
+            sourceBuffer.removeEventListener("updateend", onEnd);
+            sourceBuffer.removeEventListener("error", onErr);
+            resolve();
+          };
+          const onErr = () => {
+            sourceBuffer.removeEventListener("updateend", onEnd);
+            sourceBuffer.removeEventListener("error", onErr);
+            reject(new Error("append failed"));
+          };
+          sourceBuffer.addEventListener("updateend", onEnd);
+          sourceBuffer.addEventListener("error", onErr);
+          try { sourceBuffer.appendBuffer(chunk); } catch (_) { onEnd(); }
+        }).then(() => reader.read()).then(r => pumpChunk(r.done ? null : r.value));
+      };
+      return reader.read().then(r => pumpChunk(r.done ? null : r.value));
+    });
+  }
+
+  function initYtVideoEl(cur) {
+    destroyYtVideoEl();
+    const playerEl = document.getElementById("ytPlayer");
+    if (playerEl) playerEl.style.display = "none";
+    const wrap = document.getElementById("ytVideoWrap");
+    const v = document.createElement("video");
+    v.id = "ytMseVideo";
+    v.setAttribute("playsinline", "");
+    v.style.width = "100%";
+    v.style.height = "100%";
+    v.style.objectFit = "contain";
+    v.style.background = "#000";
+    v.volume = Math.max(0, Math.min(1, ytVolume / 100));
+    v.addEventListener("playing", () => {
+      ytDirectErrorCount = 0;
+      ytMediaStartedOnce = true;
+      fetch("/youtube/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "ensure_dac" })
+      }).catch(() => {});
+      notifyYtControl("sync", {
+        active: true,
+        playing: true,
+        index: ytIndex,
+        volume: ytVolume,
+        query: cur.url || ("https://www.youtube.com/watch?v=" + cur.id),
+        videos: ytQueue
+      });
+      const playBtn = document.getElementById("ytPlayBtn");
+      if (playBtn) playBtn.textContent = "⏸";
+      updateYtUi();
+    });
+    v.addEventListener("pause", () => {
+      notifyYtControl("sync", { active: true, playing: false, index: ytIndex });
+      const playBtn = document.getElementById("ytPlayBtn");
+      if (playBtn) playBtn.textContent = "▶";
+    });
+    v.addEventListener("ended", () => {
+      if (ytActive) ytNext(null, true);
+    });
+    v.addEventListener("error", () => {
+      onYtMediaError();
+    });
+    wrap.appendChild(v);
+    ytVideoEl = v;
+    ytVideoMode = true;
+    return v;
+  }
+
+  function startYtMediaMse(cur, info) {
+    const v = ytVideoEl;
+    if (!v || !window.MediaSource || !MediaSource.isTypeSupported) {
+      onYtMediaError();
+      return;
+    }
+    const mimeVideo = "video/mp4; codecs=\"" + (info.muxed_codecs || info.video_codecs) + "\"";
+    const mimeAudio = info.audio_url ? "audio/mp4; codecs=\"" + info.audio_codecs + "\"" : null;
+    const canMuxed = Boolean(info.muxed_url) && MediaSource.isTypeSupported(mimeVideo);
+    const canSplit = Boolean(info.video_url) && MediaSource.isTypeSupported(mimeVideo)
+      && (!info.audio_url || (Boolean(mimeAudio) && MediaSource.isTypeSupported(mimeAudio)));
+    if (!canMuxed && !canSplit) {
+      onYtMediaError();
+      return;
+    }
+    ytMse = new MediaSource();
+    v.src = URL.createObjectURL(ytMse);
+    ytMse.addEventListener("sourceopen", () => {
+      try {
+        URL.revokeObjectURL(v.src);
+        let started = false;
+        const maybeStart = () => {
+          if (started) return;
+          started = true;
+          v.play().catch(() => {});
+        };
+        const vidParam = "?vid=" + encodeURIComponent(cur.id) + "&kind=";
+        if (canMuxed) {
+          ytSbVideo = ytMse.addSourceBuffer(mimeVideo);
+          ytSbVideo.mode = "sequence";
+          if (info.duration) ytMse.duration = info.duration;
+          ytSbVideo.addEventListener("updateend", maybeStart);
+          pumpMseBuffer("/youtube/media" + vidParam + "muxed", ytSbVideo).catch(() => onYtMediaError());
+        } else {
+          ytSbVideo = ytMse.addSourceBuffer(mimeVideo);
+          ytSbVideo.mode = "sequence";
+          ytSbVideo.addEventListener("updateend", maybeStart);
+          if (info.duration) ytMse.duration = info.duration;
+          pumpMseBuffer("/youtube/media" + vidParam + "video", ytSbVideo).catch(() => onYtMediaError());
+          if (info.audio_url && ytSbAudio === null) {
+            ytSbAudio = ytMse.addSourceBuffer(mimeAudio);
+            ytSbAudio.mode = "sequence";
+            pumpMseBuffer("/youtube/media" + vidParam + "audio", ytSbAudio).catch(() => onYtMediaError());
+          }
+        }
+      } catch (_) {
+        onYtMediaError();
+      }
+    });
+  }
+
+  async function loadYtMediaStream(cur) {
+    if (!ytActive || !cur) return;
+    ytMediaStartedOnce = false;
+    showSubtitle("info", "YouTube", "영상을 불러오는 중...", cur.title || "", 2500);
+    const info = await fetchYtStreamInfo(cur);
+    if (!ytActive || !ytVideoEl || ytQueue[ytIndex] !== cur) return;
+    if (!info) {
+      onYtMediaError();
+      return;
+    }
+    startYtMediaMse(cur, info);
+  }
+
+  function onYtMediaError() {
+    if (!ytActive) return;
+    ytDirectErrorCount += 1;
+    const cur = ytQueue[ytIndex];
+    if (!ytMediaStartedOnce || ytDirectErrorCount > 8) {
+      showSubtitle("info", "YouTube", "영상 재생이 지원되지 않아 오디오로 전환합니다.", "LMS 오디오 재생", 2600);
+      requestYtAudioFallback(cur);
+      return;
+    }
+    showSubtitle("info", "YouTube", "이 영상을 재생할 수 없어 다음 영상으로 넘어갑니다.", "자동 건너뛰기", 2000);
+    setTimeout(() => {
+      if (ytActive) ytNext(null, true);
+    }, 700);
+  }
+
+  async function requestYtAudioFallback(cur) {
+    const url = (cur && cur.url) || (cur ? "https://www.youtube.com/watch?v=" + cur.id : "");
+    try {
+      await fetch("/youtube/play", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: url, mode: "audio" })
+      });
+    } catch (_) {}
+    closeYouTube(null, false);
+  }
+
   function initYtPlayer(videoId) {
+    const cur = ytQueue[ytIndex] || null;
+    if (cur && cur.stream) {
+      initYtVideoEl(cur);
+      loadYtMediaStream(cur);
+      return;
+    }
+    destroyYtVideoEl();
     if (ytPlayer && ytPlayer.loadVideoById) {
       ytPlayer.loadVideoById(videoId);
       return;
@@ -870,12 +1096,8 @@ DISPLAY_HTML = r"""<!doctype html>
   function onYtStateChange(event) {
     const playBtn = document.getElementById("ytPlayBtn");
     if (event.data === (window.YT ? YT.PlayerState.ENDED : 0)) {
-      const cur = ytQueue[ytIndex];
-      if (cur && cur.category === "direct") {
-        closeYouTube(null, true);
-        return;
-      }
-      // Continuous autoplay next video when current video ends!
+      if (!ytActive) return;
+      // Continuous autoplay next video when current video ends (queue loops the mix)!
       ytNext(null, true);
     } else if (event.data === (window.YT ? YT.PlayerState.PLAYING : 1)) {
       try {
@@ -964,7 +1186,10 @@ DISPLAY_HTML = r"""<!doctype html>
     loadYouTubeIframeApi();
     const cur = ytQueue[ytIndex];
     if (cur) {
-      if (ytApiLoaded && window.YT && window.YT.Player) {
+      if (cur.stream) {
+        initYtVideoEl(cur);
+        loadYtMediaStream(cur);
+      } else if (ytApiLoaded && window.YT && window.YT.Player) {
         initYtPlayer(cur.id);
       }
     }
@@ -1005,7 +1230,10 @@ DISPLAY_HTML = r"""<!doctype html>
     if (ytQueue.length === 0) return;
     ytIndex = ((index % ytQueue.length) + ytQueue.length) % ytQueue.length;
     const cur = ytQueue[ytIndex];
-    if (ytPlayer && ytPlayer.loadVideoById) {
+    if (cur && (ytVideoMode || cur.stream)) {
+      initYtVideoEl(cur);
+      loadYtMediaStream(cur);
+    } else if (ytPlayer && ytPlayer.loadVideoById) {
       try { ytPlayer.loadVideoById(cur.id); } catch (_) {}
     }
     if (icon) showYtTapBadge(icon);
@@ -1031,6 +1259,14 @@ DISPLAY_HTML = r"""<!doctype html>
       if (ytPlayer && ytPlayer.getVolume) current = ytPlayer.getVolume();
     } catch (_) {}
     ytVolume = Math.max(0, Math.min(100, Math.round(current) + delta));
+    if (isYtVideo()) {
+      ytVideoEl.volume = ytVolume / 100;
+      showYtTapBadge(delta > 0 ? "🔊" : (ytVolume === 0 ? "🔇" : "🔉"));
+      updateYtUi();
+      resetYtControlsTimer();
+      notifyYtControl("sync", { volume: ytVolume });
+      return;
+    }
     try {
       if (ytPlayer && ytPlayer.setVolume) ytPlayer.setVolume(ytVolume);
       if (ytVolume > 0 && ytPlayer && ytPlayer.unMute) ytPlayer.unMute();
@@ -1043,6 +1279,19 @@ DISPLAY_HTML = r"""<!doctype html>
 
   function ytToggle(e) {
     if (e) e.stopPropagation();
+    if (isYtVideo()) {
+      if (ytVideoEl.paused) {
+        ytVideoEl.play().catch(() => {});
+        showYtTapBadge("▶");
+        notifyYtControl("play");
+      } else {
+        ytVideoEl.pause();
+        showYtTapBadge("⏸");
+        notifyYtControl("pause");
+      }
+      resetYtControlsTimer();
+      return;
+    }
     if (!ytPlayer) return;
     let isPlaying = false;
     try {
@@ -1105,6 +1354,9 @@ DISPLAY_HTML = r"""<!doctype html>
     if (e) e.stopPropagation();
     ytActive = false;
     clearTimeout(ytControlsTimer);
+    ytDirectErrorCount = 0;
+    ytMediaStartedOnce = false;
+    destroyYtVideoEl();
     if (ytPlayer && ytPlayer.stopVideo) {
       try { ytPlayer.stopVideo(); } catch (_) {}
     }
@@ -1393,9 +1645,11 @@ DISPLAY_HTML = r"""<!doctype html>
       if (ev.cmd === "stop") {
         closeYouTube(null, false);
       } else if (ev.cmd === "pause") {
-        if (ytPlayer && ytPlayer.pauseVideo) ytPlayer.pauseVideo();
+        if (isYtVideo()) ytVideoEl.pause();
+        else if (ytPlayer && ytPlayer.pauseVideo) ytPlayer.pauseVideo();
       } else if (ev.cmd === "play") {
-        if (ytPlayer && ytPlayer.playVideo) ytPlayer.playVideo();
+        if (isYtVideo()) ytVideoEl.play().catch(() => {});
+        else if (ytPlayer && ytPlayer.playVideo) ytPlayer.playVideo();
       } else if (ev.cmd === "next") {
         if (typeof ev.index === "number") ytGoTo(ev.index, false, "⏭");
         else ytNext(null, false);
@@ -1407,6 +1661,10 @@ DISPLAY_HTML = r"""<!doctype html>
     }
 
     if (ev.type === "youtube_duck") {
+      if (isYtVideo()) {
+        ytVideoEl.volume = Math.max(0, Math.min(1, (ev.duck ? Math.min(15, ytVolume) : ytVolume) / 100));
+        return;
+      }
       if (ytPlayer && ytPlayer.setVolume) {
         ytPlayer.setVolume(ev.duck ? Math.min(15, ytVolume) : ytVolume);
       }

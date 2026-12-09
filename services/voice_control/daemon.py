@@ -80,6 +80,7 @@ from voice_control.youtube import (  # noqa: E402
     extract_youtube_url,
     fetch_youtube_autoplay,
     get_kpop_playlist,
+    resolve_youtube_media,
     search_youtube_videos,
     youtube_lms_url,
     youtube_video_from_url,
@@ -2188,6 +2189,39 @@ class VoiceController:
             latency_ms=round((time.monotonic() - t0) * 1000.0, 1),
         )
 
+    def _play_direct_youtube_video(self, intent: VoiceIntent, video: dict[str, Any], t0: float) -> ExecutionResult:
+        """Play a direct link as real video+audio via MediaSource streams in the kiosk."""
+        self.youtube.stop()
+        self.youtube_lms_active = False
+        self._youtube_lms_generation += 1
+        try:
+            player_id = self.lms.resolve_player_id(self.player_name)
+            self.lms.pause(player_id, 1)
+        except Exception:
+            pass
+        self.route_youtube_to_dac_if_available()
+
+        videos = fetch_youtube_autoplay(video, limit=40)
+        videos[0] = {**videos[0], **video}
+        self.youtube.load_queue(videos, query=video.get("url", "youtube"), start_index=0)
+        self._wake_display(30.0)
+        self.events.publish({
+            "type": "youtube_play",
+            "query": video.get("url", ""),
+            "display_query": "YouTube 영상",
+            "videos": videos,
+            "index": 0,
+            "ts": time.time(),
+        })
+        return ExecutionResult(
+            ok=True,
+            action=intent.action,
+            message=f"유튜브 영상을 재생합니다 (연속 재생 {len(videos)}곡).",
+            intent=intent.to_dict(),
+            details={"youtube": self.youtube.to_dict(), "backend": "video"},
+            latency_ms=round((time.monotonic() - t0) * 1000.0, 1),
+        )
+
     def _handle_lms_youtube_control(self, intent: VoiceIntent, dry_run: bool) -> ExecutionResult:
         act = intent.action
         if dry_run:
@@ -2245,6 +2279,14 @@ class VoiceController:
                 )
 
             if direct_video:
+                stream = resolve_youtube_media(direct_video["id"]) if _env_bool("YOUTUBE_VIDEO_MODE", True) else None
+                if stream:
+                    direct_video["stream"] = stream
+                    direct_video["title"] = stream.get("title") or direct_video["title"]
+                    direct_video["artist"] = stream.get("artist") or direct_video["artist"]
+                    if stream.get("duration"):
+                        direct_video["duration"] = stream["duration"]
+                    return self._play_direct_youtube_video(intent, direct_video, t0)
                 return self._play_direct_youtube_lms(intent, direct_video, t0)
 
             self.youtube_lms_active = False
@@ -2755,6 +2797,45 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
             if not head_only:
                 self.wfile.write(data)
 
+        def _proxy_youtube_stream(self, stream_url: str, content_type: str) -> None:
+            """Stream a resolved googlevideo URL to the kiosk (same-origin, MSE-friendly)."""
+            try:
+                req = urllib.request.Request(stream_url, headers={"User-Agent": "Mozilla/5.0 (PocoBox)"})
+                range_header = self.headers.get("Range")
+                if range_header:
+                    req.add_header("Range", range_header)
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    status = resp.status
+                    length = resp.headers.get("Content-Length")
+                    content_range = resp.headers.get("Content-Range")
+                    self.send_response(status)
+                    self.send_header("Content-Type", content_type)
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Connection", "close")
+                    if content_range:
+                        self.send_header("Content-Range", content_range)
+                    if length:
+                        self.send_header("Content-Length", length)
+                    self.end_headers()
+                    if self.command == "HEAD":
+                        return
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            except Exception as exc:
+                log.warning("YouTube stream proxy failed: %s", exc)
+                try:
+                    self._send_json(502, {"ok": False, "error": f"Stream proxy failed: {exc}"})
+                except Exception:
+                    pass
+
         def do_HEAD(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0]
             if path in ("/", "/display"):
@@ -2839,6 +2920,18 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
             if path == "/youtube/state":
                 state = controller._youtube_lms_state() if controller.youtube_lms_active else controller.youtube.to_dict()
                 self._send_json(200, {"ok": True, "state": state})
+                return
+            if path == "/youtube/media":
+                import urllib.parse
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                vid = str(qs.get("vid", [""])[0])
+                kind = str(qs.get("kind", ["video"])[0])
+                media = resolve_youtube_media(vid)
+                stream_url = media.get("muxed_url") if kind == "muxed" else (media or {}).get(f"{kind}_url")
+                if not media or not stream_url:
+                    self._send_json(404, {"ok": False, "error": f"No {kind} stream for {vid}"})
+                    return
+                self._proxy_youtube_stream(stream_url, f"{kind}/mp4")
                 return
             if path == "/learning/entries":
                 learner = controller.interpreter.adaptive_learner if controller.interpreter else None
@@ -3083,17 +3176,39 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
                 if not url:
                     self._send_json(400, {"ok": False, "error": "A valid YouTube video URL is required"})
                     return
-                res = controller.handle_youtube_intent(
-                    VoiceIntent(
-                        action=IntentAction.PLAY_YOUTUBE,
-                        raw_text=url,
-                        query=url,
-                        display_query="YouTube 링크",
-                        provider="youtube-url",
-                    ),
-                    dry_run=bool(data.get("dry_run", False)),
+                mode = str(data.get("mode", "video")).lower()
+                dry_run = bool(data.get("dry_run", False))
+                t0 = time.monotonic()
+                intent = VoiceIntent(
+                    action=IntentAction.PLAY_YOUTUBE,
+                    raw_text=url,
+                    query=url,
+                    display_query="YouTube 링크",
+                    provider="youtube-url",
                 )
+                if dry_run:
+                    res = controller.handle_youtube_intent(intent, dry_run=True)
+                else:
+                    video = youtube_video_from_url(url) or {}
+                    if mode == "audio":
+                        res = controller._play_direct_youtube_lms(intent, video, t0)
+                    else:
+                        res = controller.handle_youtube_intent(intent)
                 self._send_json(200 if res.ok else 422, res.to_dict())
+                return
+
+            if path == "/youtube/stream":
+                try:
+                    data = json.loads(body.decode("utf-8")) if body else {}
+                except json.JSONDecodeError:
+                    self._send_json(400, {"ok": False, "error": "Invalid JSON"})
+                    return
+                vid = str(data.get("id", "")).strip()
+                media = resolve_youtube_media(vid)
+                if not media:
+                    self._send_json(502, {"ok": False, "error": "스트림 정보를 가져올 수 없습니다."})
+                    return
+                self._send_json(200, {"ok": True, "id": vid, **media})
                 return
 
             if path == "/youtube/control":

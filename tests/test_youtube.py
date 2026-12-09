@@ -24,10 +24,13 @@ from voice_control.executor import (  # noqa: E402
 )
 from voice_control.intent_schema import ExecutionResult, IntentAction, VoiceIntent  # noqa: E402
 from voice_control.rule_parser import parse_command  # noqa: E402
+import voice_control.youtube
 from voice_control.youtube import (  # noqa: E402
     CLASSIC_MV_CATALOG,
     KPOP_MV_CATALOG,
     YouTubePlaybackManager,
+    _pick_youtube_formats,
+    resolve_youtube_media,
     extract_video_id_from_url_or_thumb,
     extract_youtube_url,
     fetch_youtube_autoplay,
@@ -516,6 +519,7 @@ class TestDaemonYouTubeEndpointsAndState(unittest.TestCase):
     def test_direct_url_playback_uses_lms_without_iframe_or_search(self) -> None:
         intent = parse_command("https://www.youtube.com/watch?v=BqGTb4ZFAS8&list=RDpgYEJHJXFB4&index=2")
         with mock.patch("voice_control.daemon.search_youtube_videos") as mock_search, \
+             mock.patch("voice_control.daemon.resolve_youtube_media", return_value=None), \
              mock.patch.object(self.ctrl, "release_youtube_from_dac"), \
              mock.patch.object(self.ctrl, "_youtube_lms_autoplay_worker") as mock_worker, \
              mock.patch.object(self.ctrl.events, "publish") as mock_publish:
@@ -536,6 +540,110 @@ class TestDaemonYouTubeEndpointsAndState(unittest.TestCase):
         self.assertEqual(play_event["backend"], "lms")
         self.ctrl.handle_youtube_intent(VoiceIntent(action=IntentAction.STOP_YOUTUBE))
         self.ctrl.lms.pause.assert_called_with("02:70:6f:63:6f:01", 1)
+
+    def test_pick_youtube_formats_prefers_muxed_then_avc1(self) -> None:
+        muxed, video, audio = _pick_youtube_formats([
+            {"protocol": "https", "url": "u140", "acodec": "mp4a.40.2", "vcodec": "none", "abr": 129},
+            {"protocol": "https", "url": "u134", "acodec": "none", "vcodec": "avc1.4D4015", "height": 288},
+            {"protocol": "https", "url": "u137", "acodec": "none", "vcodec": "vp9", "height": 1080},
+        ])
+        self.assertIsNone(muxed)
+        self.assertEqual(video["url"], "u134")
+        self.assertEqual(audio["url"], "u140")
+
+        muxed2, video2, audio2 = _pick_youtube_formats([
+            {"protocol": "https", "url": "u18", "acodec": "mp4a.40.2", "vcodec": "avc1.64001E", "height": 360},
+        ])
+        self.assertEqual(muxed2["url"], "u18")
+        self.assertIsNone(video2)
+        self.assertIsNone(audio2)
+
+    def test_resolve_youtube_media_parses_and_caches(self) -> None:
+        payload = {
+            "title": "A Whole New World",
+            "uploader": "Disney",
+            "duration": 248,
+            "formats": [
+                {"protocol": "https", "url": "audio-url", "acodec": "mp4a.40.2", "vcodec": "none", "abr": 129},
+                {"protocol": "https", "url": "video-url", "acodec": "none", "vcodec": "avc1.4D4015", "height": 288},
+                {"protocol": "m3u8", "url": "ignored", "acodec": "mp4a.40.2", "vcodec": "avc1"},
+            ],
+        }
+        with mock.patch.dict(os.environ, {"YOUTUBE_YTDLP_BINARY": "/fake/yt-dlp"}), \
+             mock.patch("voice_control.youtube.run_youtube_extractor", return_value=json.dumps(payload)) as mock_run, \
+             mock.patch.dict(voice_control.youtube._YOUTUBE_MEDIA_CACHE, {}, clear=True):
+            first = resolve_youtube_media("BqGTb4ZFAS8")
+            second = resolve_youtube_media("BqGTb4ZFAS8")
+        self.assertEqual(first["video_url"], "video-url")
+        self.assertEqual(first["audio_url"], "audio-url")
+        self.assertEqual(first["video_codecs"], "avc1.4D4015")
+        self.assertEqual(first["title"], "A Whole New World")
+        self.assertEqual(second, first)
+        mock_run.assert_called_once()
+
+    def test_direct_url_video_mode_publishes_mse_queue(self) -> None:
+        intent = parse_command("https://www.youtube.com/watch?v=BqGTb4ZFAS8&list=RDpgYEJHJXFB4&index=2")
+        stream = {
+            "title": "A Whole New World",
+            "artist": "Disney",
+            "duration": 248,
+            "video_url": "video-url",
+            "video_codecs": "avc1.4D4015",
+            "audio_url": "audio-url",
+            "audio_codecs": "mp4a.40.2",
+        }
+        mix_next = {"id": "4UM55ZuZdNo", "title": "Next", "category": "direct"}
+        with mock.patch("voice_control.daemon.resolve_youtube_media", return_value=stream), \
+             mock.patch("voice_control.daemon.fetch_youtube_autoplay", return_value=[dict(intent.query and {}), mix_next]), \
+             mock.patch.object(self.ctrl, "route_youtube_to_dac_if_available") as mock_dac, \
+             mock.patch.object(self.ctrl.events, "publish") as mock_publish:
+            res = self.ctrl.handle_youtube_intent(intent)
+
+        self.assertTrue(res.ok)
+        self.assertEqual(res.details["backend"], "video")
+        mock_dac.assert_called_once()
+        self.assertTrue(self.ctrl.youtube.active)
+        self.assertFalse(self.ctrl.youtube_lms_active)
+        self.ctrl.lms.pause.assert_called_with("02:70:6f:63:6f:01", 1)
+        published = next(c.args[0] for c in mock_publish.call_args_list if c.args[0].get("type") == "youtube_play")
+        self.assertEqual(published["videos"][0]["stream"]["video_url"], "video-url")
+        self.assertEqual(published["videos"][1]["id"], "4UM55ZuZdNo")
+        self.ctrl.handle_youtube_intent(VoiceIntent(action=IntentAction.STOP_YOUTUBE))
+        self.assertFalse(self.ctrl.youtube.active)
+
+    def test_direct_url_without_stream_falls_back_to_lms(self) -> None:
+        intent = parse_command("https://youtu.be/dQw4w9WgXcQ")
+        with mock.patch("voice_control.daemon.resolve_youtube_media", return_value=None), \
+             mock.patch.object(self.ctrl, "release_youtube_from_dac"), \
+             mock.patch.object(self.ctrl, "_youtube_lms_autoplay_worker"):
+            res = self.ctrl.handle_youtube_intent(intent)
+        self.assertTrue(res.ok)
+        self.assertTrue(self.ctrl.youtube_lms_active)
+        self.ctrl.handle_youtube_intent(VoiceIntent(action=IntentAction.STOP_YOUTUBE))
+
+    def test_youtube_stream_endpoint_returns_media_info(self) -> None:
+        server = VoiceHTTPServer(("127.0.0.1", 0), make_handler(self.ctrl))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            payload = json.dumps({"id": "BqGTb4ZFAS8"}).encode("utf-8")
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{server.server_port}/youtube/stream",
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            media = {"title": "T", "video_url": "v", "audio_url": "a"}
+            with mock.patch("voice_control.daemon.resolve_youtube_media", return_value=media), \
+                 urllib.request.urlopen(req, timeout=3.0) as response:
+                body = json.loads(response.read().decode("utf-8"))
+            self.assertEqual(response.status, 200)
+            self.assertTrue(body["ok"])
+            self.assertEqual(body["video_url"], "v")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3.0)
 
     def test_lms_autoplay_worker_appends_mix_to_lms_queue(self) -> None:
         video = youtube_video_from_url("https://youtu.be/BqGTb4ZFAS8")
@@ -572,6 +680,7 @@ class TestDaemonYouTubeEndpointsAndState(unittest.TestCase):
                 method="POST",
             )
             with mock.patch("voice_control.daemon.search_youtube_videos") as mock_search, \
+                 mock.patch("voice_control.daemon.resolve_youtube_media", return_value=None), \
                  mock.patch.object(self.ctrl, "release_youtube_from_dac"), \
                  mock.patch.object(self.ctrl, "_youtube_lms_autoplay_worker"), \
                  urllib.request.urlopen(req, timeout=3.0) as response:

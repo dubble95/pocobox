@@ -13,6 +13,7 @@ import os
 import random
 import re
 import subprocess
+import time
 from typing import Any
 import urllib.parse
 
@@ -631,6 +632,123 @@ def youtube_lms_url(video_id: str) -> str:
     return f"youtube://www.youtube.com/v/{video_id}"
 
 
+def _ytdlp_command() -> list[str]:
+    custom_binary = os.environ.get("YOUTUBE_YTDLP_BINARY", "").strip()
+    if custom_binary:
+        return [custom_binary]
+    return [
+        "docker",
+        "exec",
+        os.environ.get("YOUTUBE_LMS_CONTAINER", "pocobox-lms"),
+        os.environ.get(
+            "YOUTUBE_YTDLP_PATH",
+            "/config/cache/InstalledPlugins/Plugins/YouTube/Bin/yt-dlp_linux_aarch64",
+        ),
+    ]
+
+
+def run_youtube_extractor(args: list[str], timeout: float | None = None) -> str:
+    """Run the standalone yt-dlp binary shared with the LMS YouTube plugin."""
+    command = _ytdlp_command() + args
+    effective_timeout = timeout or float(os.environ.get("YOUTUBE_YTDLP_TIMEOUT", "25"))
+    result = subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        timeout=effective_timeout,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError((result.stderr or "yt-dlp failed").strip()[-300:])
+    return result.stdout
+
+
+_YOUTUBE_MEDIA_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_YOUTUBE_MEDIA_TTL_SEC = 3.0 * 3600.0
+
+
+def _pick_youtube_formats(
+    formats: list[dict[str, Any]],
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None]:
+    """Return (muxed, video_only, audio_only) formats playable without embedding."""
+    https = [f for f in formats if f.get("protocol") == "https" and f.get("url")]
+    muxed_candidates = [
+        f
+        for f in https
+        if f.get("vcodec") not in (None, "none") and f.get("acodec") not in (None, "none")
+    ]
+    if muxed_candidates:
+        best_muxed = max(muxed_candidates, key=lambda f: (f.get("height") or 0, f.get("tbr") or 0))
+        return best_muxed, None, None
+    audio_candidates = [
+        f
+        for f in https
+        if f.get("acodec") not in (None, "none") and f.get("vcodec") in (None, "none")
+    ]
+    audio = max(audio_candidates, key=lambda f: f.get("abr") or 0) if audio_candidates else None
+    video_candidates = [
+        f
+        for f in https
+        if f.get("vcodec") not in (None, "none")
+        and f.get("acodec") in (None, "none")
+        and str(f.get("vcodec", "")).startswith("avc1")
+        and (f.get("height") or 0) <= 720
+    ]
+    if not video_candidates:
+        video_candidates = [
+            f
+            for f in https
+            if f.get("vcodec") not in (None, "none")
+            and f.get("acodec") in (None, "none")
+            and (f.get("height") or 0) <= 720
+        ]
+    video = max(video_candidates, key=lambda f: (f.get("height") or 0, f.get("tbr") or 0)) if video_candidates else None
+    return None, video, audio
+
+
+def resolve_youtube_media(video_id: str) -> dict[str, Any] | None:
+    """Resolve playable stream URLs (and metadata) for a YouTube video via yt-dlp."""
+    video_id = str(video_id or "").strip()
+    if not _YOUTUBE_VIDEO_ID_RE.fullmatch(video_id):
+        return None
+    now = time.time()
+    cached = _YOUTUBE_MEDIA_CACHE.get(video_id)
+    if cached and cached[0] > now:
+        return dict(cached[1])
+    try:
+        payload = json.loads(
+            run_youtube_extractor(["-J", "--no-warnings", "--no-playlist", f"https://www.youtube.com/watch?v={video_id}"])
+        )
+    except Exception as exc:
+        log.warning("YouTube stream resolution failed for %s: %s", video_id, exc)
+        return None
+    formats = payload.get("formats") or []
+    muxed, video_fmt, audio_fmt = _pick_youtube_formats(formats)
+    media: dict[str, Any] = {
+        "title": str(payload.get("title") or "YouTube 동영상"),
+        "artist": str(payload.get("uploader") or payload.get("channel") or ""),
+        "duration": payload.get("duration") or 0,
+    }
+    if muxed is not None:
+        media["muxed_url"] = muxed["url"]
+        media["muxed_codecs"] = ",".join(
+            c for c in (str(muxed.get("vcodec")), str(muxed.get("acodec"))) if c and c != "none"
+        )
+        media["height"] = muxed.get("height") or 0
+    else:
+        if video_fmt is None:
+            log.warning("No downloadable video format for %s", video_id)
+            return None
+        media["video_url"] = video_fmt["url"]
+        media["video_codecs"] = str(video_fmt.get("vcodec"))
+        media["height"] = video_fmt.get("height") or 0
+        if audio_fmt is not None:
+            media["audio_url"] = audio_fmt["url"]
+            media["audio_codecs"] = str(audio_fmt.get("acodec"))
+    _YOUTUBE_MEDIA_CACHE[video_id] = (now + _YOUTUBE_MEDIA_TTL_SEC, media)
+    return dict(media)
+
+
 def fetch_youtube_autoplay(video: dict[str, Any], limit: int = 40) -> list[dict[str, Any]]:
     """Resolve a video's YouTube mix into LMS-playable items without embedding."""
     video_id = str(video.get("id") or "").strip()
@@ -642,40 +760,17 @@ def fetch_youtube_autoplay(video: dict[str, Any], limit: int = 40) -> list[dict[
     if "list=" not in source_url:
         source_url += f"&list={playlist_id}"
 
-    custom_binary = os.environ.get("YOUTUBE_YTDLP_BINARY", "").strip()
-    if custom_binary:
-        command = [custom_binary]
-    else:
-        command = [
-            "docker",
-            "exec",
-            os.environ.get("YOUTUBE_LMS_CONTAINER", "pocobox-lms"),
-            os.environ.get(
-                "YOUTUBE_YTDLP_PATH",
-                "/config/cache/InstalledPlugins/Plugins/YouTube/Bin/yt-dlp_linux_aarch64",
-            ),
-        ]
-    command += [
-        "--flat-playlist",
-        "--playlist-end",
-        str(limit),
-        "--dump-single-json",
-        "--no-warnings",
-        source_url,
-    ]
     try:
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=float(os.environ.get("YOUTUBE_YTDLP_TIMEOUT", "25")),
-            check=False,
-        )
-        if result.returncode != 0:
-            log.warning("YouTube mix extraction failed: %s", (result.stderr or "")[-300:].strip())
-            return [{**video, "playlist_id": playlist_id}]
-        payload = json.loads(result.stdout)
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        stdout = run_youtube_extractor([
+            "--flat-playlist",
+            "--playlist-end",
+            str(limit),
+            "--dump-single-json",
+            "--no-warnings",
+            source_url,
+        ])
+        payload = json.loads(stdout)
+    except (ValueError, subprocess.SubprocessError, OSError) as exc:
         log.warning("YouTube mix extraction unavailable: %s", exc)
         return [{**video, "playlist_id": playlist_id}]
 
