@@ -145,12 +145,17 @@ curl -s http://pocobox.local:8765/verifier/stats | python3 -m json.tool
 scp pocobox:/srv/pocobox/logs/asr_eval/records.jsonl /tmp/pocobox-asr-records.jsonl
 python3 tests/run_stt_benchmark.py --records /tmp/pocobox-asr-records.jsonl
 
-# 같은 클립을 추가 로컬/LAN STT 엔진으로 다시 인식해 지연·CER·의도 일치율 비교
-scp -r pocobox:/srv/pocobox/logs/command_clips /tmp/pocobox-command-clips
-python3 tests/run_stt_benchmark.py \
-  --records /tmp/pocobox-asr-records.jsonl \
-  --clips-dir /tmp/pocobox-command-clips \
-  --engine 'qwen=http://pocobox.local:8777|qwen3|qwen'
+# 같은 클립을 추가 STT 엔진으로 다시 인식해 지연·CER·의도 일치율 비교
+# (기기 STT는 loopback만 listen하므로 기기 내부 엔진은 아래처럼 기기에서 실행)
+scp tests/run_stt_benchmark.py pocobox:/tmp/run_stt_benchmark.py
+ssh pocobox 'PYTHONPATH=/srv/pocobox/bin:/srv/pocobox/bin/lms_client \
+  python3 /tmp/run_stt_benchmark.py \
+  --records /srv/pocobox/logs/asr_eval/records.jsonl \
+  --clips-dir /srv/pocobox/logs/command_clips \
+  --category command \
+  --engine "qwen=http://127.0.0.1:8777|qwen3|qwen"'
 ```
+
+`--category command|ignored_speech|all`로 실제 명령과 배경 대화를 분리해야 합니다. 배경 대화의 `unknown` 일치는 명령 인식률로 해석하지 않습니다.
 
 정확도 지표는 `exact_match`, `mean_cer`, `intent_accuracy`이며, 합의 기준이 부족한 모델은 `reference_samples=0`으로 표시합니다. 이 경우 정확도를 주장하지 않고 `pairwise_exact_agreement`와 `pairwise_intent_agreement`만 해석합니다. 독립 엔진은 `VOICE_ASR_EVAL_ENGINES`에 `name=url|engine|family` 형식으로 등록합니다.

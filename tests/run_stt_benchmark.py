@@ -97,9 +97,13 @@ def _score_engine(
     }
 
 
-def _load_dataset(path: Path, limit: int | None) -> list[dict[str, Any]]:
+def _load_dataset(path: Path, limit: int | None, category: str = "all") -> list[dict[str, Any]]:
     store = AsrEvalStore(path)
     records = list(store.records())
+    if category == "command":
+        records = [record for record in records if record.get("recorded_action") != "ignored_speech"]
+    elif category == "ignored_speech":
+        records = [record for record in records if record.get("recorded_action") == "ignored_speech"]
     records.sort(key=lambda item: float(item.get("ts") or 0.0))
     if limit:
         records = records[-limit:]
@@ -167,10 +171,11 @@ def main() -> int:
     parser.add_argument("--clips-dir", default=None, help="Fallback directory for clip audio")
     parser.add_argument("--engine", action="append", default=[], help="name=url|engine|family (repeatable)")
     parser.add_argument("--limit", type=int, default=0, help="Only score the newest N records")
+    parser.add_argument("--category", choices=("all", "command", "ignored_speech"), default="all")
     parser.add_argument("--output", default=None, help="Write the JSON report to this path")
     args = parser.parse_args()
 
-    records = _load_dataset(Path(args.records), args.limit or None)
+    records = _load_dataset(Path(args.records), args.limit or None, args.category)
     if not records:
         print(json.dumps({"error": "no evaluation records", "path": args.records}, ensure_ascii=False))
         return 2
@@ -186,6 +191,7 @@ def main() -> int:
             report = run_stored(records)
 
     report["dataset_path"] = str(args.records)
+    report["category"] = args.category
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if args.output:
         output = Path(args.output)
