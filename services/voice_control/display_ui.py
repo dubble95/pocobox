@@ -839,6 +839,16 @@ DISPLAY_HTML = r"""<!doctype html>
     return ytVideoMode && !!ytVideoEl;
   }
 
+  function reportYtMediaIssue(reason, detail) {
+    try {
+      fetch("/youtube/debug", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: reason, detail: String(detail || "") })
+      }).catch(() => {});
+    } catch (_) {}
+  }
+
   function destroyYtVideoEl() {
     if (ytVideoEl) {
       try {
@@ -968,6 +978,7 @@ DISPLAY_HTML = r"""<!doctype html>
     const canSplit = Boolean(info.video_url) && MediaSource.isTypeSupported(mimeVideo)
       && (!info.audio_url || (Boolean(mimeAudio) && MediaSource.isTypeSupported(mimeAudio)));
     if (!canMuxed && !canSplit) {
+      reportYtMediaIssue("mse-unsupported-mime", mimeVideo + " / " + mimeAudio);
       onYtMediaError();
       return;
     }
@@ -980,7 +991,7 @@ DISPLAY_HTML = r"""<!doctype html>
         const maybeStart = () => {
           if (started) return;
           started = true;
-          v.play().catch(() => {});
+          v.play().catch((err) => reportYtMediaIssue("video-play-rejected", err && (err.name + ": " + err.message)));
         };
         const vidParam = "?vid=" + encodeURIComponent(cur.id) + "&kind=";
         if (canMuxed) {
@@ -988,23 +999,34 @@ DISPLAY_HTML = r"""<!doctype html>
           ytSbVideo.mode = "sequence";
           if (info.duration) ytMse.duration = info.duration;
           ytSbVideo.addEventListener("updateend", maybeStart);
-          pumpMseBuffer("/youtube/media" + vidParam + "muxed", ytSbVideo).catch(() => onYtMediaError());
+          pumpMseBuffer("/youtube/media" + vidParam + "muxed", ytSbVideo).catch((err) => {
+            reportYtMediaIssue("pump-muxed", err && err.message);
+            onYtMediaError();
+          });
         } else {
           ytSbVideo = ytMse.addSourceBuffer(mimeVideo);
           ytSbVideo.mode = "sequence";
           ytSbVideo.addEventListener("updateend", maybeStart);
           if (info.duration) ytMse.duration = info.duration;
-          pumpMseBuffer("/youtube/media" + vidParam + "video", ytSbVideo).catch(() => onYtMediaError());
+          pumpMseBuffer("/youtube/media" + vidParam + "video", ytSbVideo).catch((err) => {
+            reportYtMediaIssue("pump-video", err && err.message);
+            onYtMediaError();
+          });
           if (info.audio_url && ytSbAudio === null) {
             ytSbAudio = ytMse.addSourceBuffer(mimeAudio);
             ytSbAudio.mode = "sequence";
-            pumpMseBuffer("/youtube/media" + vidParam + "audio", ytSbAudio).catch(() => onYtMediaError());
+            pumpMseBuffer("/youtube/media" + vidParam + "audio", ytSbAudio).catch((err) => {
+              reportYtMediaIssue("pump-audio", err && err.message);
+              onYtMediaError();
+            });
           }
         }
-      } catch (_) {
+      } catch (err) {
+        reportYtMediaIssue("mse-setup", err && (err.name + ": " + err.message));
         onYtMediaError();
       }
     });
+    ytMse.addEventListener("error", () => reportYtMediaIssue("mediasource-error", ytMse ? ytMse.readyState : ""));
   }
 
   async function loadYtMediaStream(cur) {
@@ -1014,6 +1036,7 @@ DISPLAY_HTML = r"""<!doctype html>
     const info = await fetchYtStreamInfo(cur);
     if (!ytActive || !ytVideoEl || ytQueue[ytIndex] !== cur) return;
     if (!info) {
+      reportYtMediaIssue("stream-info-missing", cur.id);
       onYtMediaError();
       return;
     }
@@ -1023,6 +1046,15 @@ DISPLAY_HTML = r"""<!doctype html>
   function onYtMediaError() {
     if (!ytActive) return;
     ytDirectErrorCount += 1;
+    const mediaEl = ytVideoEl;
+    const mediaState = mediaEl ? {
+      readyState: mediaEl.readyState,
+      error: mediaEl.error ? (mediaEl.error.code + "/" + mediaEl.error.message) : null,
+      mse: ytMse ? ytMse.readyState : null,
+      bufferedVideo: ytSbVideo ? ytSbVideo.buffered.length : -1,
+      bufferedAudio: ytSbAudio ? ytSbAudio.buffered.length : -1
+    } : null;
+    reportYtMediaIssue("media-error", JSON.stringify(mediaState));
     const cur = ytQueue[ytIndex];
     if (!ytMediaStartedOnce || ytDirectErrorCount > 8) {
       showSubtitle("info", "YouTube", "영상 재생이 지원되지 않아 오디오로 전환합니다.", "LMS 오디오 재생", 2600);

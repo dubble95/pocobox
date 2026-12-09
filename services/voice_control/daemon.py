@@ -3211,6 +3211,15 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
                 self._send_json(200, {"ok": True, "id": vid, **media})
                 return
 
+            if path == "/youtube/debug":
+                try:
+                    data = json.loads(body.decode("utf-8")) if body else {}
+                except json.JSONDecodeError:
+                    data = {}
+                log.warning("YOUTUBE-MEDIA issue: %s | %s", data.get("reason"), str(data.get("detail"))[:300])
+                self._send_json(200, {"ok": True})
+                return
+
             if path == "/youtube/control":
                 try:
                     data = json.loads(body.decode("utf-8")) if body else {}
