@@ -978,7 +978,16 @@ DISPLAY_HTML = r"""<!doctype html>
     const canSplit = Boolean(info.video_url) && MediaSource.isTypeSupported(mimeVideo)
       && (!info.audio_url || (Boolean(mimeAudio) && MediaSource.isTypeSupported(mimeAudio)));
     if (!canMuxed && !canSplit) {
-      reportYtMediaIssue("mse-unsupported-mime", mimeVideo + " / " + mimeAudio);
+      const probe = [
+        "video/mp4; codecs=\"" + (info.muxed_codecs || info.video_codecs) + "\"",
+        "video/mp4; codecs=\"avc1.42E01E\"",
+        "video/webm; codecs=\"vp9\"",
+        "video/webm; codecs=\"vp8\"",
+        "audio/mp4; codecs=\"mp4a.40.2\"",
+        "audio/webm; codecs=\"opus\"",
+        "audio/ogg; codecs=\"opus\""
+      ].map((m) => MediaSource.isTypeSupported(m) + " " + m);
+      reportYtMediaIssue("mse-unsupported-mime", mimeVideo + " / " + mimeAudio + " || " + probe.join(" | ") + " || ua=" + navigator.userAgent);
       onYtMediaError();
       return;
     }
