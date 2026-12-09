@@ -2,6 +2,10 @@
 
 PocoBox의 완료된 작업 기록입니다.
 
+## 2026-12-09
+
+- [x] [완료 2026-12-09] 전체 음성·오디오 파이프라인 일일 조사와 기준선 검증 — clean worktree `ce8d3e9`에서 오프라인 260건 OK(skip 3), 의도 169/169, 실기기 dry-run 100/100, 라이브 E2E 3/3를 확인했다. `/health`·`/ready`와 STT/LMS 연결, direct ALSA USB DAC, 내장 마이크, VISEXPORT, kiosk 관련 서비스가 정상이며 failed unit 0건이다. Vosk·Silero·RNNoise·SpeexDSP·sherpa-onnx·SenseVoice·Gemini·edge-tts·LMS/TIDAL·Squeezelite·ALSA/PulseAudio·USB DAC·display·Alpine을 공식 1차 자료와 대조했으나 **이번 실행에서는 적용할 명백한 개선이 없어 런타임 코드와 배포를 변경하지 않았다**. sherpa-onnx 2.0.3 이후 Supertonic 전처리 수정은 미릴리스라 보류하고, Gemini structured output D04와 Kiwi V15는 기존 TODO를 유지한다. Firefox ESR 153.9의 high 보안 수정은 확인했으나 Alpine v3.24/aarch64 공식 패키지가 아직 153.8.0-r0이라 적용하지 않고 blocked D10으로 등록했다. 상세 지표·출처·판정은 `docs/reports/pipeline-research-2026-12-09.md`에 기록했다.
+
 ## 2026-12-08
 
 - [x] [완료 2026-12-08] TODO-2026-12-08 (V18) 커널 7.3 업그레이드는 보류 — postmarketOS 공식 기기 위키의 현행 mainline 주의사항(일부 최신 커널에서 약 80% 부팅 시 화면 정지, 모뎀·Wi‑Fi 비인식과 재부팅 필요)을 확인했다. 공식 지원 커널 7.3 검증본과 기기별 안정성 근거가 없고, 이번에 검증하는 범위는 POCO F1 전용 port가 아닌 generic SDM845 port여서 Wi‑Fi·카메라·패널·GNSS 등 실기기 회귀 범위가 크다. `boot.img.orig`와 DTB 원본 백업은 확인했고 호스트 `fastboot`도 존재하지만, 검증된 백업 복원 시험과 7.3 부팅 복구 시험이 없으므로 펌싱하지 않았다. 현행 7.1.0-rc1-sdm845 커널과 디바이스 설정을 유지하고 전체 257건 OK(skip 3)를 확인했다.
