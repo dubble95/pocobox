@@ -814,6 +814,7 @@ DISPLAY_HTML = r"""<!doctype html>
   let ytSbAudio = null;
   let ytDirectErrorCount = 0;
   let ytMediaStartedOnce = false;
+  let ytPendingPumps = 0;
 
   function loadYouTubeIframeApi() {
     if (window.YT && window.YT.Player) {
@@ -1001,6 +1002,16 @@ DISPLAY_HTML = r"""<!doctype html>
     reportYtMediaIssue("progress", sig);
   }
 
+  function finishYtMediaPump() {
+    ytPendingPumps -= 1;
+    if (ytPendingPumps > 0 || !ytMse || ytMse.readyState !== "open") return;
+    try {
+      const end = Math.max(bufferedEnd(ytSbVideo), bufferedEnd(ytSbAudio));
+      if (end > 0) ytMse.duration = end + 0.05;
+      ytMse.endOfStream();
+    } catch (_) {}
+  }
+
   function startYtMediaMse(cur, info) {
     const v = ytVideoEl;
     if (!v || !window.MediaSource || !MediaSource.isTypeSupported) {
@@ -1038,31 +1049,33 @@ DISPLAY_HTML = r"""<!doctype html>
           v.play().catch((err) => reportYtMediaIssue("video-play-rejected", err && (err.name + ": " + err.message)));
         };
         const vidParam = "?vid=" + encodeURIComponent(cur.id) + "&kind=";
+        ytPendingPumps = 0;
+        const startPump = (kind, sourceBuffer, tag) => {
+          ytPendingPumps += 1;
+          pumpMseBuffer("/youtube/media" + vidParam + kind, sourceBuffer).then(() => {
+            finishYtMediaPump();
+          }).catch((err) => {
+            reportYtMediaIssue("pump-" + tag, err && err.message);
+            finishYtMediaPump();
+            onYtMediaError();
+          });
+        };
         if (canMuxed) {
           ytSbVideo = ytMse.addSourceBuffer(mimeVideo);
           ytSbVideo.mode = "sequence";
           if (info.duration) ytMse.duration = info.duration;
           ytSbVideo.addEventListener("updateend", maybeStart);
-          pumpMseBuffer("/youtube/media" + vidParam + "muxed", ytSbVideo).catch((err) => {
-            reportYtMediaIssue("pump-muxed", err && err.message);
-            onYtMediaError();
-          });
+          startPump("muxed", ytSbVideo, "muxed");
         } else {
           ytSbVideo = ytMse.addSourceBuffer(mimeVideo);
           ytSbVideo.mode = "sequence";
           ytSbVideo.addEventListener("updateend", maybeStart);
           if (info.duration) ytMse.duration = info.duration;
-          pumpMseBuffer("/youtube/media" + vidParam + "video", ytSbVideo).catch((err) => {
-            reportYtMediaIssue("pump-video", err && err.message);
-            onYtMediaError();
-          });
+          startPump("video", ytSbVideo, "video");
           if (info.audio_url && ytSbAudio === null) {
             ytSbAudio = ytMse.addSourceBuffer(mimeAudio);
             ytSbAudio.mode = "sequence";
-            pumpMseBuffer("/youtube/media" + vidParam + "audio", ytSbAudio).catch((err) => {
-              reportYtMediaIssue("pump-audio", err && err.message);
-              onYtMediaError();
-            });
+            startPump("audio", ytSbAudio, "audio");
           }
         }
       } catch (err) {

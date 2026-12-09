@@ -3216,7 +3216,12 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
                     data = json.loads(body.decode("utf-8")) if body else {}
                 except json.JSONDecodeError:
                     data = {}
-                log.warning("YOUTUBE-MEDIA issue: %s | %s", data.get("reason"), str(data.get("detail"))[:2000])
+                reason = str(data.get("reason"))
+                detail = str(data.get("detail"))[:2000]
+                if reason == "progress":
+                    log.debug("YOUTUBE-MEDIA %s | %s", reason, detail)
+                else:
+                    log.warning("YOUTUBE-MEDIA issue: %s | %s", reason, detail)
                 self._send_json(200, {"ok": True})
                 return
 
