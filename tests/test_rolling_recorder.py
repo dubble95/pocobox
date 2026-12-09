@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import stat
 import struct
 import sys
 import tempfile
@@ -53,6 +54,48 @@ class TestRollingAudioRecorder(unittest.TestCase):
         self.assertTrue(wav.startswith(b"RIFF"))
         self.assertIn(b"WAVEfmt ", wav)
         self.assertEqual(len(wav), len(pcm) + 44)
+
+    def test_segment_files_are_private_without_changing_wav_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            buf_dir = Path(td) / "rolling"
+            recorder = RollingAudioRecorder(buffer_dir=buf_dir, enabled=False)
+            raw = struct.pack("<4h", 100, 200, 300, 400)
+            clean = struct.pack("<4h", 1000, 2000, 3000, 4000)
+
+            old_umask = os.umask(0)
+            try:
+                recorder._ensure_dir()
+                wav_path = recorder._write_segment(raw, clean, {"start_ts": time.time()})
+            finally:
+                os.umask(old_umask)
+
+            self.assertIsNotNone(wav_path)
+            self.assertEqual(stat.S_IMODE(buf_dir.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(wav_path.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(wav_path.with_suffix(".json").stat().st_mode), 0o600)
+            expected = build_wav_bytes(interleave_stereo(raw, clean), sample_rate=16000, channels=2)
+            self.assertEqual(wav_path.read_bytes(), expected)
+
+    def test_existing_rolling_files_are_secured_on_startup(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            buf_dir = Path(td) / "rolling"
+            buf_dir.mkdir(mode=0o755)
+            buf_dir.chmod(0o755)
+            paths = [
+                buf_dir / "segment_20261209_000000_000.wav",
+                buf_dir / "segment_20261209_000000_000.json",
+                buf_dir / ".segment_20261209_000000_000.wav.tmp",
+            ]
+            for path in paths:
+                path.write_bytes(b"private-audio")
+                path.chmod(0o644)
+
+            recorder = RollingAudioRecorder(buffer_dir=buf_dir, enabled=False)
+            recorder._ensure_dir()
+
+            self.assertEqual(stat.S_IMODE(buf_dir.stat().st_mode), 0o700)
+            for path in paths:
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
     def test_feed_creates_segments_and_prunes(self) -> None:
         with tempfile.TemporaryDirectory() as td:

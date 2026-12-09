@@ -35,6 +35,13 @@ SAMPLE_WIDTH = 2  # 16-bit
 CHANNELS = 2  # stereo: ch0=raw, ch1=clean
 
 
+def _write_private_bytes(path: Path, data: bytes) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        os.fchmod(handle.fileno(), 0o600)
+        handle.write(data)
+
+
 def _pcm_rms(pcm_bytes: bytes) -> float:
     n = len(pcm_bytes) // 2
     if n == 0:
@@ -164,9 +171,14 @@ class RollingAudioRecorder:
 
     def _ensure_dir(self) -> None:
         try:
-            self.buffer_dir.mkdir(parents=True, exist_ok=True)
+            self.buffer_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            self.buffer_dir.chmod(0o700)
+            for pattern in ("segment_*.wav", "segment_*.json", ".segment_*.tmp"):
+                for path in self.buffer_dir.glob(pattern):
+                    if path.is_file():
+                        path.chmod(0o600)
         except Exception as exc:
-            log.warning("Could not create rolling buffer dir %s: %s", self.buffer_dir, exc)
+            log.warning("Could not secure rolling buffer dir %s: %s", self.buffer_dir, exc)
 
     def _start_writer(self) -> None:
         if self._writer_thread and self._writer_thread.is_alive():
@@ -270,8 +282,8 @@ class RollingAudioRecorder:
         tmp_wav = self.buffer_dir / f".{stem}.wav.tmp"
         tmp_json = self.buffer_dir / f".{stem}.json.tmp"
 
-        tmp_wav.write_bytes(wav_bytes)
-        tmp_json.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        _write_private_bytes(tmp_wav, wav_bytes)
+        _write_private_bytes(tmp_json, json.dumps(meta, ensure_ascii=False, indent=2).encode("utf-8"))
 
         tmp_wav.replace(wav_path)
         tmp_json.replace(json_path)
