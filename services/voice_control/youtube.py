@@ -648,19 +648,34 @@ def _ytdlp_command() -> list[str]:
 
 
 def run_youtube_extractor(args: list[str], timeout: float | None = None) -> str:
-    """Run the standalone yt-dlp binary shared with the LMS YouTube plugin."""
-    command = _ytdlp_command() + args
+    """Run the standalone yt-dlp binary shared with the LMS YouTube plugin.
+
+    The android_vr player client is requested first: googlevideo throttles the
+    default producer client to a few hundred kbps, which stalls video playback.
+    """
     effective_timeout = timeout or float(os.environ.get("YOUTUBE_YTDLP_TIMEOUT", "25"))
-    result = subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-        timeout=effective_timeout,
-        check=False,
-    )
-    if result.returncode != 0:
-        raise RuntimeError((result.stderr or "yt-dlp failed").strip()[-300:])
-    return result.stdout
+    player_client = os.environ.get("YOUTUBE_PLAYER_CLIENT", "android_vr").strip()
+    attempts: list[list[str]] = []
+    if player_client and player_client != "default" and "--extractor-args" not in args:
+        attempts.append(["--extractor-args", f"youtube:player_client={player_client}", *args])
+    attempts.append(args)
+
+    last_error: Exception | None = None
+    for attempt in attempts:
+        try:
+            result = subprocess.run(
+                _ytdlp_command() + attempt,
+                capture_output=True,
+                text=True,
+                timeout=effective_timeout,
+                check=False,
+            )
+            if result.returncode == 0:
+                return result.stdout
+            last_error = RuntimeError((result.stderr or "yt-dlp failed").strip()[-300:])
+        except subprocess.SubprocessError as exc:
+            last_error = exc
+    raise last_error or RuntimeError("yt-dlp failed")
 
 
 _YOUTUBE_MEDIA_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
