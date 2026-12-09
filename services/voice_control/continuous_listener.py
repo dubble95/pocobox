@@ -17,6 +17,7 @@ from typing import Any, Callable
 
 from .audio_aec import SqueezeliteVisClient, WebRTCAEC3Processor
 from .audio_capture import CHUNK_BYTES, CHUNK_MS, SAMPLE_RATE, chunk_rms, pcm_to_wav_bytes
+from .local_http import create_local_session, open_local_url
 from .audio_dsp import (
     RNNOISE_SAMPLE_RATE,
     AntiAliasDecimator48kTo16k,
@@ -139,12 +140,7 @@ class LocalWakeVerifier:
         self._thread = None
 
     def _worker_loop(self) -> None:
-        session = None
-        try:
-            import requests
-            session = requests.Session()
-        except ImportError:
-            pass
+        session = create_local_session()
 
         while not self._stop_event.is_set():
             try:
@@ -185,7 +181,7 @@ class LocalWakeVerifier:
                             data=wav_bytes,
                             headers={"Content-Type": "audio/wav"},
                         )
-                        with urllib.request.urlopen(req, timeout=3.5) as resp:
+                        with open_local_url(req, timeout=3.5) as resp:
                             res = json.loads(resp.read().decode("utf-8"))
                             text = str(res.get("text", "")).strip()
 

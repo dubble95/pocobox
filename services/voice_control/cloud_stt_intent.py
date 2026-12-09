@@ -25,6 +25,7 @@ from .adaptive_learning import KoreanAdaptiveLearner
 from .aliases import expand_tidal_queries, is_classical_movement_work, is_classical_work, strip_wake_prefix
 from .english_quiz import QuizQuestion, classify_quiz_command, is_local_answer_match, parse_quiz_options
 from .intent_schema import IntentAction, VoiceIntent
+from .local_http import create_local_session, open_local_url
 from .rule_parser import parse_command
 from .weather import get_default_location
 
@@ -498,6 +499,7 @@ class HybridVoiceInterpreter:
             self.cloud_fallback = os.environ.get("VOICE_CLOUD_FALLBACK", "1").strip().lower() not in ("0", "false", "no", "off")
 
         self._session = _requests.Session() if _requests is not None else None
+        self._local_stt_session = create_local_session()
         self._local_health_cache: tuple[float, dict[str, Any]] | None = None
         self._local_llm_health_cache: tuple[float, dict[str, Any]] | None = None
 
@@ -584,15 +586,15 @@ class HybridVoiceInterpreter:
         url = f"{self.local_stt_url}/health"
         info: dict[str, Any] = {"configured": True, "available": False, "url": self.local_stt_url}
         try:
-            if self._session is not None:
-                resp = self._session.get(url, timeout=1.5)
+            if self._local_stt_session is not None:
+                resp = self._local_stt_session.get(url, timeout=1.5)
                 if resp.status_code == 200:
                     data = resp.json()
                     info["available"] = bool(data.get("ok", True))
                     info["engine"] = data.get("engine", "sensevoice")
                     info["language"] = data.get("default_language", self.local_stt_language)
             else:
-                with urllib.request.urlopen(url, timeout=1.5) as resp:
+                with open_local_url(url, timeout=1.5) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                     info["available"] = bool(data.get("ok", True))
                     info["engine"] = data.get("engine", "sensevoice")
@@ -708,13 +710,13 @@ class HybridVoiceInterpreter:
             params["engine"] = active_engine
         url = f"{self.local_stt_url}/transcribe?{urllib.parse.urlencode(params)}"
         headers = {"Content-Type": "audio/wav"}
-        if self._session is not None:
-            resp = self._session.post(url, data=wav_bytes, headers=headers, timeout=self.local_stt_timeout)
+        if self._local_stt_session is not None:
+            resp = self._local_stt_session.post(url, data=wav_bytes, headers=headers, timeout=self.local_stt_timeout)
             if resp.status_code != 200:
                 raise RuntimeError(f"Local STT HTTP {resp.status_code}: {resp.text[:200]}")
             return resp.json()
         req = urllib.request.Request(url, data=wav_bytes, headers=headers, method="POST")
-        with urllib.request.urlopen(req, timeout=self.local_stt_timeout) as resp:
+        with open_local_url(req, timeout=self.local_stt_timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
     def interpret_text(

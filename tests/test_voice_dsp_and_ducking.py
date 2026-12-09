@@ -804,7 +804,8 @@ class TestVoiceDSPAndDucking(unittest.TestCase):
         )
 
         fake_resp = json.dumps({"text": "포코야."}).encode("utf-8")
-        with mock.patch("urllib.request.urlopen") as mock_url:
+        with mock.patch("voice_control.continuous_listener.create_local_session", return_value=None), \
+             mock.patch("voice_control.continuous_listener.open_local_url") as mock_url:
             mock_cm = mock.MagicMock()
             mock_cm.read.return_value = fake_resp
             mock_url.return_value.__enter__.return_value = mock_cm

@@ -5,10 +5,14 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import struct
 import sys
+import threading
 import time
 import unittest
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -32,6 +36,50 @@ from voice_control.executor import VoiceExecutor, format_command_ack  # noqa: E4
 from voice_control.feedback import synthesize_tone_wav  # noqa: E402
 from voice_control.intent_schema import IntentAction, VoiceIntent  # noqa: E402
 from voice_control.rule_parser import parse_command  # noqa: E402
+
+
+class _SttProxyHandler(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length", "0"))
+        self.rfile.read(length)
+        self.server.hits += 1
+        if self.server.is_proxy:
+            status = 502
+            body = b'{"error": "unexpected proxy use"}'
+        else:
+            status = 200
+            body = b'{"ok": true, "text": "\xed\x8f\xac\xec\xbd\x94\xec\x95\xbc"}'
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args) -> None:
+        pass
+
+
+@contextmanager
+def _stt_and_sentinel_proxy():
+    direct = ThreadingHTTPServer(("127.0.0.1", 0), _SttProxyHandler)
+    proxy = ThreadingHTTPServer(("127.0.0.1", 0), _SttProxyHandler)
+    direct.is_proxy = False
+    direct.hits = 0
+    proxy.is_proxy = True
+    proxy.hits = 0
+    threads = [threading.Thread(target=server.serve_forever, daemon=True) for server in (direct, proxy)]
+    for thread in threads:
+        thread.start()
+    try:
+        direct_url = f"http://127.0.0.1:{direct.server_port}"
+        proxy_url = f"http://127.0.0.1:{proxy.server_port}"
+        yield direct_url, proxy_url, direct, proxy
+    finally:
+        for server in (direct, proxy):
+            server.shutdown()
+            server.server_close()
+        for thread in threads:
+            thread.join(timeout=2.0)
 
 
 class FakeLMSClient(LMSClient):
@@ -1258,6 +1306,38 @@ class TestGeminiOptimizationAndTelemetry(unittest.TestCase):
         self.assertNotIn("test-key", request.full_url)
         self.assertEqual(headers["x-goog-api-key"], "test-key")
 
+    def test_local_stt_requests_session_bypasses_environment_proxy(self) -> None:
+        with _stt_and_sentinel_proxy() as (stt_url, proxy_url, direct, proxy):
+            interp = HybridVoiceInterpreter(provider="local", local_stt_url=stt_url)
+            env = {
+                "HTTP_PROXY": proxy_url,
+                "HTTPS_PROXY": proxy_url,
+                "http_proxy": proxy_url,
+                "https_proxy": proxy_url,
+                "NO_PROXY": "",
+                "no_proxy": "",
+            }
+            with patch.dict(os.environ, env), patch("requests.utils.should_bypass_proxies", return_value=False):
+                result = interp.transcribe_local_audio(b"private-wav")
+
+            self.assertEqual(result["text"], "포코야")
+            self.assertEqual(direct.hits, 1)
+            self.assertEqual(proxy.hits, 0)
+            self.assertFalse(interp._local_stt_session.trust_env)
+            self.assertTrue(interp._session.trust_env)
+
+    def test_local_stt_urllib_fallback_bypasses_environment_proxy(self) -> None:
+        with _stt_and_sentinel_proxy() as (stt_url, proxy_url, direct, proxy):
+            interp = HybridVoiceInterpreter(provider="local", local_stt_url=stt_url)
+            interp._local_stt_session = None
+            with patch("urllib.request.getproxies", return_value={"http": proxy_url, "https": proxy_url}), \
+                 patch("urllib.request.proxy_bypass", return_value=False):
+                result = interp.transcribe_local_audio(b"private-wav")
+
+            self.assertEqual(result["text"], "포코야")
+            self.assertEqual(direct.hits, 1)
+            self.assertEqual(proxy.hits, 0)
+
     def test_transcribe_local_audio_engine_parameter(self) -> None:
         """Verify engine selection in transcribe_local_audio."""
         interp = HybridVoiceInterpreter(
@@ -1270,7 +1350,7 @@ class TestGeminiOptimizationAndTelemetry(unittest.TestCase):
         mock_resp.json.return_value = {"ok": True, "text": "테스트", "engine": "qwen3-asr"}
         mock_session = MagicMock()
         mock_session.post.return_value = mock_resp
-        interp._session = mock_session
+        interp._local_stt_session = mock_session
 
         res = interp.transcribe_local_audio(b"fake-wav", engine="qwen3")
         self.assertEqual(res["text"], "테스트")
