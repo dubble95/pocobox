@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "services"))
 sys.path.insert(0, str(REPO_ROOT / "services" / "lms_client"))
 
-from voice_control.daemon import _read_battery_status  # noqa: E402
+from voice_control.daemon import _read_battery_status, _resolve_battery_supply  # noqa: E402
 
 
 class TestReadBatteryStatus(unittest.TestCase):
@@ -58,6 +58,30 @@ class TestReadBatteryStatus(unittest.TestCase):
             (root / "status").write_text("")
             info = _read_battery_status(root)
         self.assertFalse(info["available"])
+
+    def test_discovers_battery_typed_supply(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            psu = Path(tmp)
+            usb = psu / "pmi8998-charger"
+            usb.mkdir()
+            (usb / "type").write_text("USB")
+            bat = psu / "qcom-battery"
+            bat.mkdir()
+            (bat / "type").write_text("Battery")
+            (bat / "capacity").write_text("99")
+            (bat / "status").write_text("Charging")
+            (bat / "temp").write_text("318")
+            (bat / "current_now").write_text("-547851")
+            (bat / "voltage_now").write_text("4061513")
+            (bat / "charge_full_design").write_text("4000000")
+            info = _read_battery_status(_resolve_battery_supply(psu))
+        self.assertTrue(info["available"])
+        self.assertEqual(info["capacity"], 99)
+        self.assertEqual(info["status"], "Charging")
+        self.assertEqual(info["temp_c"], 31.8)
+        self.assertEqual(info["current_ma"], -548)
+        self.assertEqual(info["voltage_mv"], 4062)
+        self.assertNotIn("health_pct", info)
 
 
 if __name__ == "__main__":

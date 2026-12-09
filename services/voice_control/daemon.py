@@ -128,9 +128,10 @@ def _read_audio_output_label() -> str:
     return "🔊 내장 스피커"
 
 
-_BATTERY_SYSFS = Path("/sys/class/power_supply/battery")
+_BATTERY_SYSFS_ROOT = Path("/sys/class/power_supply")
 _BATTERY_CACHE_TTL = 10.0
 _battery_cache: tuple[float, dict[str, Any]] | None = None
+_battery_supply_path: Path | None = None
 _battery_cache_lock = threading.Lock()
 
 
@@ -148,20 +149,39 @@ def _read_sysfs_str(path: Path) -> str:
         return ""
 
 
+def _resolve_battery_supply(psu_root: Path) -> Path | None:
+    """Find the sysfs supply whose type is 'Battery' (e.g. qcom-battery on POCO F1)."""
+    try:
+        for entry in sorted(psu_root.iterdir()):
+            if not (entry / "capacity").is_file():
+                continue
+            type_text = _read_sysfs_str(entry / "type").lower()
+            if type_text == "battery":
+                return entry
+    except OSError:
+        return None
+    return None
+
+
 def _read_battery_status(base: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     """Read battery capacity/status from sysfs (POCO F1 power_supply), cached ~10s.
 
     A ``base`` override (used by tests) bypasses the cache entirely.
     """
-    global _battery_cache
+    global _battery_cache, _battery_supply_path
     now = time.monotonic()
     if base is None:
         with _battery_cache_lock:
             if _battery_cache is not None and now - _battery_cache[0] < _BATTERY_CACHE_TTL:
                 return dict(_battery_cache[1])
-    root = Path(base) if base is not None else _BATTERY_SYSFS
+    if base is not None:
+        root: Path | None = Path(base)
+    else:
+        root = _battery_supply_path or _resolve_battery_supply(_BATTERY_SYSFS_ROOT)
+        if root is not None:
+            _battery_supply_path = root
     info: dict[str, Any] = {"available": False}
-    if root.is_dir():
+    if root is not None and root.is_dir():
         capacity = _read_sysfs_int(root / "capacity")
         status = _read_sysfs_str(root / "status")
         if capacity is not None:
@@ -177,8 +197,8 @@ def _read_battery_status(base: str | os.PathLike[str] | None = None) -> dict[str
             voltage = _read_sysfs_int(root / "voltage_now")
             if voltage is not None:
                 info["voltage_mv"] = round(voltage / 1000.0)
-            full = _read_sysfs_int(root / "charge_full")
-            design = _read_sysfs_int(root / "charge_full_design")
+            full = _read_sysfs_int(root / "charge_full") or _read_sysfs_int(root / "energy_full")
+            design = _read_sysfs_int(root / "charge_full_design") or _read_sysfs_int(root / "energy_full_design")
             if full and design:
                 info["health_pct"] = min(100, int(round(full / design * 100)))
             cycles = _read_sysfs_int(root / "cycle_count")
