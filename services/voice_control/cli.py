@@ -69,10 +69,6 @@ def main() -> int:
     q_ans.add_argument("--no-cloud", action="store_true")
     q_sub.add_parser("stop", help="Stop the current quiz")
     q_sub.add_parser("status", help="Show current quiz state and score")
-    q_sub.add_parser("schedule", help="Show scheduled daily morning quiz status and history")
-    q_daily = q_sub.add_parser("daily", help="Trigger scheduled daily morning quiz now")
-    q_daily.add_argument("--force", action="store_true", help="Force start even if quiz is already running")
-    q_daily.add_argument("--dry-run", action="store_true")
 
     p_learn = sub.add_parser("learning", help="Manage Korean adaptive ASR corrections")
     l_sub = p_learn.add_subparsers(dest="learning_cmd", required=True)
@@ -123,15 +119,6 @@ def main() -> int:
                 "dry_run": args.dry_run,
             }).encode("utf-8")
             code, res = _request(f"{base}/quiz/start", data=payload)
-        elif args.quiz_cmd == "schedule":
-            code, res = _request(f"{base}/quiz/schedule")
-        elif args.quiz_cmd == "daily":
-            payload = json.dumps({
-                "voice_loop": True,
-                "skip_if_active": not args.force,
-                "dry_run": args.dry_run,
-            }).encode("utf-8")
-            code, res = _request(f"{base}/quiz/schedule/trigger", data=payload)
         elif args.quiz_cmd == "answer":
             payload = json.dumps({
                 "text": args.text,

@@ -1,9 +1,0 @@
-[Unit]
-Description=PocoBox Scheduled Daily English Listening Quiz Trigger
-After=pocobox-voice.service
-Requires=pocobox-voice.service
-
-[Service]
-Type=oneshot
-EnvironmentFile=-/etc/pocobox/voice.env
-ExecStart=/usr/local/bin/pocobox-voice quiz daily

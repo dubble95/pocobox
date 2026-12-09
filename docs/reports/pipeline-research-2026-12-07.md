@@ -110,19 +110,19 @@
 ### A01 — 배포 전 정적 구성 검사
 
 - **가설:** Staged LMS/STT Compose 파일과 PocoBox systemd unit을 설치·재시작 전에 검증하면 잘못된 배포 입력을 조기에 거부할 수 있다.
-- **변경 변수 하나:** `scripts/deploy.sh`에 8줄 정적 검사 추가(두 Compose `config -q`, 9개 unit `systemd-analyze verify`).
+- **변경 변수 하나:** `scripts/deploy.sh`에 8줄 정적 검사 추가(두 Compose `config -q`, systemd unit `systemd-analyze verify`).
 - **Control / Candidate:** 검사 없음(기존) vs 검사 있음(후보).
 - **1차 지표 및 사전 채택 임계치:** 의도적으로 잘못된 Compose 파일 2개와 unit 파일 1개에 대해 세 검사 모두 rc=1로 거부(임계치: 3/3 거부). 정상 파일에 대해서는 rc=0 통과.
 - **Guardrail 및 허용 회귀 상한:** 기존 오프라인 239건 OK 유지, 의도 벤치마크 169/169 유지, 라이브 E2E 3/3 유지, 배포 스크립트 `bash -n` 통과.
 - **데이터/환경/워밍업/반복 횟수:** 실기기 임시 디렉터리에서 1회 실행(정상/비정상 각각 1회).
-- **정확한 실행 명령:** `docker compose -f /tmp/.../docker-compose.yml config -q`, `systemd-analyze verify /tmp/.../pocobox-*.service /tmp/.../pocobox-daily-quiz.timer`.
+- **정확한 실행 명령:** `docker compose -f /tmp/.../docker-compose.yml config -q`, `systemd-analyze verify /tmp/.../pocobox-*.service`.
 - **롤백 방법:** `git revert 407eb13` 후 `./scripts/deploy.sh pocobox` 재배포.
 
 | 지표 | Baseline | Candidate | Delta | 임계치/Guardrail | 판정 |
 |---|---:|---:|---:|---|---|
 | 정상 Compose LMS rc | 0 | 0 | 0 | rc=0 통과 | 통과 |
 | 정상 Compose STT rc | 0 | 0 | 0 | rc=0 통과 | 통과 |
-| 정상 unit 9개 rc | 0 | 0 | 0 | rc=0 통과 | 통과 |
+| 정상 systemd unit rc | 0 | 0 | 0 | rc=0 통과 | 통과 |
 | 비정상 Compose LMS rc | (검사 없음) | 1 | - | rc≠0 거부 | 통과 |
 | 비정상 Compose STT rc | (검사 없음) | 1 | - | rc≠0 거부 | 통과 |
 | 비정상 unit rc | (검사 없음) | 1 | - | rc≠0 거부 | 통과 |
@@ -181,7 +181,7 @@ POCOBOX_LIVE=1 python3 -m unittest tests/test_live_pocobox_e2e.py -v
 # 4. 정적 구성 검사 동작 확인 (정상)
 ssh pocobox 'docker compose -f /srv/pocobox/lms/docker-compose.yml config -q && echo lms_ok'
 ssh pocobox 'docker compose -f /srv/pocobox/stt/docker-compose.yml config -q && echo stt_ok'
-ssh pocobox 'systemd-analyze verify /etc/systemd/system/pocobox-*.service /etc/systemd/system/pocobox-daily-quiz.timer && echo systemd_ok'
+ssh pocobox 'systemd-analyze verify /etc/systemd/system/pocobox-*.service && echo systemd_ok'
 
 # 5. 정적 구성 검사 동작 확인 (비정상 - 임시 디렉터리에서)
 #   의도적으로 잘못된 Compose/unit 파일을 스테이징한 뒤 위 4번 명령 실행 → 모두 rc=1 확인

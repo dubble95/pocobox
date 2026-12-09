@@ -26,8 +26,6 @@ scp "${REPO_DIR}/infra/usb-dac/restore-usb-peripheral-dtb.sh" "${HOST}:/tmp/poco
 scp "${REPO_DIR}/infra/voice/voice.env.example" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/voice/pocobox-voice.service" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/voice/pocobox-llama.service" "${HOST}:/tmp/pocobox-deploy/"
-scp "${REPO_DIR}/infra/voice/pocobox-daily-quiz.service" "${HOST}:/tmp/pocobox-deploy/"
-scp "${REPO_DIR}/infra/voice/pocobox-daily-quiz.timer" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/voice/pocobox-voice.desktop" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/system/99-pocobox-no-powersave.conf" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/system/99-pocobox-nosuspend.conf" "${HOST}:/tmp/pocobox-deploy/"
@@ -66,7 +64,7 @@ if command -v docker >/dev/null 2>&1; then
   docker compose -f "${SRC}/docker-compose.yml" config -q
   docker compose -f "${SRC}/stt/docker-compose.yml" config -q
 fi
-systemd-analyze verify "${SRC}"/pocobox-*.service "${SRC}/pocobox-daily-quiz.timer"
+systemd-analyze verify "${SRC}"/pocobox-*.service
 
 mkdir -p /srv/pocobox/lms/config /srv/pocobox/lms/music /srv/pocobox/lms/playlist /srv/pocobox/stt /srv/pocobox/bin/voice_control/assets /srv/pocobox/logs/wake_clips /srv/pocobox/logs/command_clips /etc/pocobox /var/lib/pocobox /etc/NetworkManager/conf.d /etc/systemd/sleep.conf.d /etc/systemd/system/greetd.service.d /home/user/.local/share/applications
 chown user:user /var/lib/pocobox
@@ -138,8 +136,6 @@ install -m 0644 "${SRC}/pocobox-squeezelite.service" /etc/systemd/system/pocobox
 install -m 0644 "${SRC}/pocobox-dac-autoplay.service" /etc/systemd/system/pocobox-dac-autoplay.service
 install -m 0644 "${SRC}/pocobox-llama.service" /etc/systemd/system/pocobox-llama.service
 install -m 0644 "${SRC}/pocobox-voice.service" /etc/systemd/system/pocobox-voice.service
-install -m 0644 "${SRC}/pocobox-daily-quiz.service" /etc/systemd/system/pocobox-daily-quiz.service
-install -m 0644 "${SRC}/pocobox-daily-quiz.timer" /etc/systemd/system/pocobox-daily-quiz.timer
 install -m 0644 "${SRC}/pocobox-backlight.service" /etc/systemd/system/pocobox-backlight.service
 install -m 0644 "${SRC}/pocobox-autorotate.service" /etc/systemd/system/pocobox-autorotate.service
 install -m 0644 "${SRC}/99-pocobox-kiosk.conf" /etc/systemd/system/greetd.service.d/override.conf
@@ -227,10 +223,13 @@ if ! command -v wlr-randr >/dev/null 2>&1 && command -v apk >/dev/null 2>&1; the
   apk add --no-cache wlr-randr || true
 fi
 
+systemctl disable --now pocobox-daily-quiz.timer pocobox-daily-quiz.service 2>/dev/null || true
+rm -f /etc/systemd/system/pocobox-daily-quiz.timer /etc/systemd/system/pocobox-daily-quiz.service
 systemctl daemon-reload
+systemctl reset-failed pocobox-daily-quiz.timer pocobox-daily-quiz.service 2>/dev/null || true
 systemctl restart nftables 2>/dev/null || nft -f /etc/nftables.d/55_pocobox.nft 2>/dev/null || true
 systemctl reload NetworkManager 2>/dev/null || true
-systemctl enable --now pocobox-pulseaudio.service pocobox-squeezelite.service pocobox-dac-autoplay.service pocobox-voice.service pocobox-daily-quiz.timer pocobox-backlight.service pocobox-autorotate.service
+systemctl enable --now pocobox-pulseaudio.service pocobox-squeezelite.service pocobox-dac-autoplay.service pocobox-voice.service pocobox-backlight.service pocobox-autorotate.service
 systemctl restart pocobox-dac-autoplay.service pocobox-voice.service greetd.service pocobox-backlight.service pocobox-autorotate.service
 REMOTE_SCRIPT_EOF
 
