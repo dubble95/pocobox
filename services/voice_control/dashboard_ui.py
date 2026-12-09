@@ -95,7 +95,6 @@ DASHBOARD_HTML = r"""<!doctype html>
     <h1>🎵 PocoBox Live Dashboard <span id="stateBadge" class="badge b-ok">waiting</span></h1>
     <div class="links">
       <span class="chip" id="outputChip">🔊 출력 확인 중</span>
-      <span class="chip" id="dspChip">🧠 DSP 확인 중</span>
       <span class="chip" id="providerChip">Gemini</span>
       <span class="chip" id="batteryChip">🔋 확인 중</span>
       <a class="chip" href="/display" target="_blank">📱 키오스크 화면</a>
@@ -246,19 +245,6 @@ DASHBOARD_HTML = r"""<!doctype html>
       </div>
     </div>
 
-    <div class="card">
-      <h2>🔋 배터리</h2>
-      <div class="meter-box">
-        <div id="battBar" class="meter-bar" style="transition:width 0.6s linear"></div>
-      </div>
-      <div class="kv" style="grid-template-columns: repeat(4, 1fr)">
-        <div class="stat"><div class="label">잔량</div><div id="battCap" class="val">-</div></div>
-        <div class="stat"><div class="label">상태</div><div id="battStatus" class="val" style="font-size:14px">-</div></div>
-        <div class="stat"><div class="label">온도</div><div id="battTemp" class="val">-</div></div>
-        <div class="stat"><div class="label">전류</div><div id="battCurrent" class="val">-</div></div>
-      </div>
-      <div id="battMeta" style="margin-top:8px; font-size:12px; color:var(--muted)">기기에서 배터리 정보를 확인하는 중...</div>
-    </div>
   </div>
 
   <div class="card">
@@ -386,23 +372,10 @@ DASHBOARD_HTML = r"""<!doctype html>
   }
   function clearLogs() { document.getElementById("logs").innerHTML = ""; }
 
-  function batteryStatusLabel(status) {
-    const s = (status || "").toLowerCase();
-    if (s === "full") return "충전 완료";
-    if (s === "charging" || s === "fast charging" || s === "trickle charging") return "충전 중 ⚡";
-    if (s === "discharging") return "방전 중";
-    if (s === "not charging") return "충전 안 됨";
-    return status || "-";
-  }
-
   function updateBattery(batt) {
     const chip = document.getElementById("batteryChip");
-    const bar = document.getElementById("battBar");
-    const meta = document.getElementById("battMeta");
     if (!batt || !batt.available) {
       chip.textContent = "🔋 N/A";
-      bar.style.width = "0%";
-      meta.textContent = "이 기기에서 배터리 정보를 찾을 수 없습니다.";
       return;
     }
     const cap = Number(batt.capacity || 0);
@@ -410,20 +383,6 @@ DASHBOARD_HTML = r"""<!doctype html>
     const full = (batt.status || "").toLowerCase() === "full";
     chip.textContent = "🔋 " + cap + "%" + ((charging || full) ? " ⚡" : "");
     chip.style.color = (!charging && !full && cap <= 20) ? "var(--warn)" : "";
-    bar.style.width = Math.max(2, Math.min(100, cap)) + "%";
-    bar.style.background = cap > 50 ? "var(--ok)" : (cap > 20 ? "var(--warn)" : "var(--rec)");
-    document.getElementById("battCap").textContent = cap + "%";
-    const stEl = document.getElementById("battStatus");
-    stEl.textContent = batteryStatusLabel(batt.status);
-    stEl.style.color = (!charging && !full && cap <= 20) ? "var(--warn)" : "var(--fg)";
-    const tempEl = document.getElementById("battTemp");
-    tempEl.textContent = (batt.temp_c !== undefined && batt.temp_c !== null) ? Number(batt.temp_c).toFixed(1) + "°C" : "-";
-    document.getElementById("battCurrent").textContent = (batt.current_ma !== undefined && batt.current_ma !== null) ? batt.current_ma + " mA" : "-";
-    const parts = [];
-    if (batt.voltage_mv !== undefined && batt.voltage_mv !== null) parts.push("전압 " + (batt.voltage_mv / 1000).toFixed(2) + "V");
-    if (batt.health_pct !== undefined && batt.health_pct !== null) parts.push("건강도 " + batt.health_pct + "%");
-    if (batt.cycle_count) parts.push("충전 사이클 " + batt.cycle_count + "회");
-    meta.textContent = parts.length ? parts.join(" · ") : "-";
   }
 
   async function pollMetrics() {
@@ -443,16 +402,6 @@ DASHBOARD_HTML = r"""<!doctype html>
         if (qz.last_feedback) document.getElementById("quizStatusText").textContent = qz.last_feedback;
       }
       document.getElementById("outputChip").textContent = s.audio_output_label || "오디오";
-      const dspParts = [];
-      if (v.aec3_enabled) {
-        if (v.aec3_active) dspParts.push("AEC3 -" + Number(v.aec3_reduction_db || 0).toFixed(1) + "dB");
-        else dspParts.push(v.vis_connected ? "AEC3 대기" : "AEC3(VIS대기)");
-      }
-      if (v.rnnoise_enabled) dspParts.push("RNNoise");
-      if (v.bandpass_enabled) dspParts.push(v.bandpass_range || "150-6000Hz");
-      if (v.wake_engine === "vosk") dspParts.push("Vosk호출어");
-      if (v.duck_enabled) dspParts.push("덕킹 " + (v.duck_volume ?? 18) + "%");
-      document.getElementById("dspChip").textContent = "🧠 " + (dspParts.join(" · ") || "기본 VAD");
       document.getElementById("providerChip").textContent = "STT: " + (v.provider || "local");
       updateBattery(s.battery);
 
