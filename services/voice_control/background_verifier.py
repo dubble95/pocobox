@@ -1,15 +1,11 @@
-"""Background verifier that re-analyzes saved command audio clips to detect
-recognition errors after the fact and feeds corrections back into the ASR
-normalization table for continuous improvement.
+"""Automatic background ASR evaluation and conservative correction learning.
 
-Scans the command_clips directory for WAV + JSON metadata pairs, re-interprets
-each WAV through the HybridVoiceInterpreter, and compares the re-interpreted
-action against the originally recorded action. When a mismatch is detected and
-the re-interpretation is confident, the misheard transcript is recorded as a
-correction in the Korean adaptive learner so future recognitions are improved.
-
-Designed to run as a low-priority background thread on the PocoBox device so it
-does not interfere with real-time voice handling.
+Every new command clip is re-transcribed by the realtime engine plus any configured
+independent local/LAN engines. All outputs and disagreements are persisted as an
+append-only evaluation dataset. Only unanimous agreement between at least two
+independent model families can propose a correction, and the adaptive learner still
+requires the same pair from two distinct clips before activation. Manual labels are
+never required; ambiguous clips remain unlabeled measurement data.
 """
 
 from __future__ import annotations
@@ -17,15 +13,24 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
 from .adaptive_learning import KoreanAdaptiveLearner
+from .asr_eval import (
+    AsrEngineSpec,
+    AsrEvalStore,
+    build_eval_record,
+    consensus_label,
+    engines_from_env,
+    normalize_transcript,
+    transcript_metrics,
+)
 from .cloud_stt_intent import HybridVoiceInterpreter
 from .intent_schema import IntentAction
+from .rule_parser import parse_command
 from .telemetry import VoiceTelemetryLogger
 
 log = logging.getLogger("pocobox-voice.bg-verifier")
@@ -54,6 +59,9 @@ class BackgroundVerifier:
         max_clips_per_scan: int = DEFAULT_MAX_CLIPS_PER_SCAN,
         min_age_sec: float = DEFAULT_MIN_AGE_SEC,
         enabled: bool | None = None,
+        learner: KoreanAdaptiveLearner | None = None,
+        eval_store: AsrEvalStore | None = None,
+        asr_engines: list[AsrEngineSpec] | None = None,
     ) -> None:
         self.interpreter = interpreter
         self.telemetry = telemetry
@@ -68,7 +76,20 @@ class BackgroundVerifier:
         self.learning_path = Path(
             learning_path or os.environ.get("VOICE_LEARNING_PATH", DEFAULT_LEARNING_PATH)
         )
-        self.learner = KoreanAdaptiveLearner(path=self.learning_path)
+        # Share the live interpreter's learner so activated rules apply without a restart.
+        shared_learner = getattr(self.interpreter, "adaptive_learner", None)
+        self.learner = learner or (
+            shared_learner
+            if isinstance(shared_learner, KoreanAdaptiveLearner)
+            else KoreanAdaptiveLearner(path=self.learning_path)
+        )
+        eval_path = os.environ.get("VOICE_ASR_EVAL_PATH", str(self.clips_dir.parent / "asr_eval" / "records.jsonl"))
+        self.eval_store = eval_store or AsrEvalStore(eval_path)
+        try:
+            self.asr_engines = engines_from_env() if asr_engines is None else asr_engines
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            log.warning("Ignoring invalid VOICE_ASR_EVAL_ENGINES: %s", exc)
+            self.asr_engines = []
         self.scan_interval_sec = scan_interval_sec
         self.max_clips_per_scan = max_clips_per_scan
         self.min_age_sec = min_age_sec
@@ -88,6 +109,8 @@ class BackgroundVerifier:
             "clips_verified": 0,
             "mismatches": 0,
             "corrections_recorded": 0,
+            "silver_labels": 0,
+            "eval_records": 0,
             "skipped_recent": 0,
             "errors": 0,
         }
@@ -129,60 +152,83 @@ class BackgroundVerifier:
                     self.stats["errors"] += 1
             self._stop.wait(self.scan_interval_sec)
 
+    @staticmethod
+    def _repeat_feedback(metadata: dict[str, Any], all_metadata: list[dict[str, Any]]) -> dict[str, Any]:
+        """Infer a negative label when a failed utterance is quickly followed by success."""
+        if bool(metadata.get("ok", False)) or str(metadata.get("action")) == "ignored_speech":
+            return {}
+        ts = float(metadata.get("ts") or 0.0)
+        if ts <= 0:
+            return {}
+        later = [
+            item
+            for item in all_metadata
+            if bool(item.get("ok", False))
+            and 0.0 < float(item.get("ts") or 0.0) - ts <= 90.0
+            and str(item.get("transcript") or "").strip()
+        ]
+        if not later:
+            return {}
+        nearest = min(later, key=lambda item: float(item.get("ts") or 0.0) - ts)
+        return {
+            "repeat_after_failure": True,
+            "next_success_transcript": str(nearest.get("transcript") or ""),
+            "next_success_action": str(nearest.get("action") or ""),
+            "gap_sec": round(float(nearest.get("ts") or 0.0) - ts, 3),
+        }
+
     def _should_record_correction(
         self,
         recorded_action: str,
         recorded_transcript: str,
-        re_transcript: str,
-        re_confidence: float,
-        re_ok: bool,
-        recorded_ok: bool,
+        consensus: dict[str, Any] | None,
+        target_intent: Any,
     ) -> bool:
-        """Decide whether a mismatch warrants recording an ASR correction."""
-        if recorded_action == "ignored_speech":
+        """Only unanimous independent-model consensus can create a correction candidate."""
+        if recorded_action == "ignored_speech" or not consensus or target_intent is None:
             return False
-        if not re_ok or re_confidence < MIN_REINTERP_CONFIDENCE:
+        if target_intent.action == IntentAction.UNKNOWN or target_intent.confidence < 0.85:
             return False
-        if not recorded_transcript or not re_transcript:
+        if float(consensus.get("agreement") or 0.0) < MIN_REINTERP_CONFIDENCE:
             return False
-        if recorded_transcript.strip().lower() == re_transcript.strip().lower():
+        if len(consensus.get("families") or []) < 2:
             return False
-        # Avoid recording trivial differences (punctuation, spacing)
-        r_clean = re.sub(r"[^\w\s]", "", recorded_transcript).strip().lower()
-        re_clean = re.sub(r"[^\w\s]", "", re_transcript).strip().lower()
-        if r_clean == re_clean:
+        target = str(consensus.get("text") or "")
+        if not recorded_transcript or not target:
             return False
-        # Require meaningful difference (not just a trailing particle)
-        max_len = max(len(r_clean), len(re_clean))
-        if max_len == 0:
+        metrics = transcript_metrics(recorded_transcript, target)
+        if metrics["exact"]:
             return False
-        diff_ratio = abs(len(r_clean) - len(re_clean)) / max_len
-        if diff_ratio < MIN_TRANSCRIPT_DIFF_RATIO:
-            return False
-        return True
+        return bool(metrics["cer"] >= MIN_TRANSCRIPT_DIFF_RATIO)
 
     def scan_once(self) -> dict[str, int]:
-        """Run one verification scan over recent command clips."""
+        """Re-transcribe new clips and persist automatic-only evaluation evidence."""
+        empty = {"scanned": 0, "verified": 0, "mismatches": 0, "corrections_recorded": 0, "silver_labels": 0, "eval_records": 0}
         if not self.clips_dir.exists():
-            return {"scanned": 0, "verified": 0, "mismatches": 0, "corrections_recorded": 0}
+            return empty
 
         now = time.time()
         cutoff = now - self.min_age_sec
-
-        # Gather JSON metadata files, newest first
         try:
-            json_files = sorted(
-                self.clips_dir.glob("*.json"),
-                key=lambda p: p.stat().st_mtime,
-                reverse=True,
-            )
+            json_files = sorted(self.clips_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
         except OSError:
-            return {"scanned": 0, "verified": 0, "mismatches": 0, "corrections_recorded": 0}
+            return empty
+
+        all_metadata: list[dict[str, Any]] = []
+        for path in json_files:
+            try:
+                item = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(item, dict):
+                    all_metadata.append(item)
+            except (OSError, ValueError, json.JSONDecodeError):
+                continue
 
         scanned = 0
         verified = 0
         mismatches = 0
         corrections_recorded = 0
+        silver_labels = 0
+        eval_records = 0
         skipped_recent = 0
 
         for jf in json_files:
@@ -192,8 +238,6 @@ class BackgroundVerifier:
             with self._lock:
                 if stem in self._verified:
                     continue
-
-            # Skip clips still being written
             try:
                 mtime = jf.stat().st_mtime
             except OSError:
@@ -201,34 +245,31 @@ class BackgroundVerifier:
             if mtime > cutoff:
                 skipped_recent += 1
                 continue
-
             wav_path = jf.with_suffix(".wav")
             if not wav_path.exists():
                 continue
-
-            # Read recorded metadata
             try:
                 meta = json.loads(jf.read_text(encoding="utf-8"))
-            except Exception:
+                wav_bytes = wav_path.read_bytes()
+            except (OSError, ValueError, json.JSONDecodeError):
+                continue
+
+            digest = self.eval_store.audio_sha256(wav_bytes)
+            if self.eval_store.contains(digest):
+                with self._lock:
+                    self._verified.add(stem)
                 continue
 
             recorded_action = str(meta.get("action", "unknown"))
             recorded_ok = bool(meta.get("ok", False))
             recorded_transcript = str(meta.get("transcript", ""))
-
-            # Re-interpret the audio
-            try:
-                wav_bytes = wav_path.read_bytes()
-            except OSError:
-                continue
-
+            primary_started = time.perf_counter()
             try:
                 intent = self.interpreter.interpret_audio(wav_bytes, enforce_wake_word=False)
             except Exception as exc:
                 log.debug("Re-interpretation failed for %s: %s", stem, exc)
                 with self._lock:
                     self.stats["errors"] += 1
-                with self._lock:
                     self._verified.add(stem)
                 continue
 
@@ -237,39 +278,79 @@ class BackgroundVerifier:
             re_confidence = intent.confidence
             re_provider = intent.provider
             re_transcript = intent.raw_text or ""
+            primary_family = str(getattr(self.interpreter, "local_stt_engine", "") or "sensevoice")
+            engine_results: dict[str, dict[str, Any]] = {
+                "realtime": {
+                    "text": re_transcript,
+                    "normalized": normalize_transcript(re_transcript),
+                    "ok": True,
+                    "latency_ms": round((time.perf_counter() - primary_started) * 1000.0, 1),
+                    "engine_latency_ms": None,
+                    "family": primary_family,
+                    "provider": re_provider,
+                    "error": "",
+                }
+            }
+            for spec in self.asr_engines:
+                engine_results[spec.name] = spec.transcribe(wav_bytes)
+            consensus = consensus_label(engine_results)
+            reviewer_consensus = consensus_label({name: result for name, result in engine_results.items() if name != "realtime"})
+            consensus_intent = parse_command(str(reviewer_consensus.get("text") or "")) if reviewer_consensus else None
+            implicit_feedback = self._repeat_feedback(meta, all_metadata)
 
-            is_mismatch = (
-                recorded_action != re_action
-                or (recorded_ok and not re_ok)
-                or (not recorded_ok and re_ok)
-            )
+            try:
+                record = build_eval_record(
+                    clip_stem=stem,
+                    wav_path=wav_path,
+                    wav_bytes=wav_bytes,
+                    metadata=meta,
+                    engine_results=engine_results,
+                    consensus=consensus,
+                    implicit_feedback=implicit_feedback,
+                    reviewer_consensus=reviewer_consensus,
+                )
+                if self.eval_store.append(record):
+                    eval_records += 1
+                    with self._lock:
+                        self.stats["eval_records"] += 1
+            except OSError as exc:
+                log.warning("Cannot persist ASR evaluation record for %s: %s", stem, exc)
+                with self._lock:
+                    self.stats["errors"] += 1
 
+            if consensus:
+                silver_labels += 1
+                with self._lock:
+                    self.stats["silver_labels"] += 1
+
+            is_mismatch = recorded_action != re_action or recorded_ok != re_ok
             with self._lock:
                 self._verified.add(stem)
                 self.stats["clips_verified"] += 1
                 verified += 1
 
+            if self._should_record_correction(recorded_action, recorded_transcript, reviewer_consensus, consensus_intent):
+                status = self.learner.record_correction(
+                    recorded_transcript,
+                    str(reviewer_consensus.get("text") or ""),
+                    allow_low_similarity=True,
+                )
+                if status in ("active", "pending"):
+                    corrections_recorded += 1
+                    with self._lock:
+                        self.stats["corrections_recorded"] += 1
+                    log.info(
+                        "Consensus correction recorded: %r -> %r (status=%s, engines=%s)",
+                        recorded_transcript,
+                        reviewer_consensus.get("text"),
+                        status,
+                        ",".join(reviewer_consensus.get("engines") or []),
+                    )
+
             if is_mismatch:
                 mismatches += 1
                 with self._lock:
                     self.stats["mismatches"] += 1
-
-                # Record correction for feedback loop when re-interpretation is confident
-                if self._should_record_correction(
-                    recorded_action, recorded_transcript, re_transcript, re_confidence, re_ok, recorded_ok
-                ):
-                    status = self.learner.record_correction(recorded_transcript, re_transcript)
-                    if status in ("active", "pending"):
-                        corrections_recorded += 1
-                        with self._lock:
-                            self.stats["corrections_recorded"] += 1
-                        log.info(
-                            "Feedback correction recorded: %r -> %r (status=%s)",
-                            recorded_transcript,
-                            re_transcript,
-                            status,
-                        )
-
                 if self.telemetry is not None:
                     self.telemetry.record(
                         "command_verification_mismatch",
@@ -282,46 +363,37 @@ class BackgroundVerifier:
                         re_provider=re_provider,
                         recorded_transcript=recorded_transcript,
                         re_transcript=re_transcript,
+                        consensus_transcript=str((consensus or {}).get("text") or ""),
+                        consensus_engines=(consensus or {}).get("engines") or [],
+                        repeat_after_failure=bool(implicit_feedback.get("repeat_after_failure")),
                         music_playing=bool(meta.get("music_playing", False)),
                         verified_at=round(now, 3),
                     )
+                message = (
+                    "Verification mismatch for %s: recorded=%s(ok=%s) re=%s(ok=%s, conf=%.2f)",
+                    stem,
+                    recorded_action,
+                    recorded_ok,
+                    re_action,
+                    re_ok,
+                    re_confidence,
+                )
                 if not recorded_ok and not re_ok:
-                    # Both sides failed (e.g. ignored_speech vs unknown): the
-                    # label difference is not actionable and cannot produce a
-                    # correction, so keep it observable at DEBUG instead of
-                    # spamming WARNING.
-                    log.debug(
-                        "Verification mismatch for %s: recorded=%s(ok=%s) re=%s(ok=%s, conf=%.2f)",
-                        stem,
-                        recorded_action,
-                        recorded_ok,
-                        re_action,
-                        re_ok,
-                        re_confidence,
-                    )
+                    log.debug(*message)
                 else:
-                    log.warning(
-                        "Verification mismatch for %s: recorded=%s(ok=%s) re=%s(ok=%s, conf=%.2f)",
-                        stem,
-                        recorded_action,
-                        recorded_ok,
-                        re_action,
-                        re_ok,
-                        re_confidence,
-                    )
-
+                    log.warning(*message)
             scanned += 1
 
         with self._lock:
             self.stats["scans"] += 1
             self.stats["skipped_recent"] += skipped_recent
-
         log.debug(
-            "Verification scan: scanned=%d verified=%d mismatches=%d corrections=%d skipped_recent=%d",
+            "Verification scan: scanned=%d verified=%d mismatches=%d corrections=%d silver=%d skipped_recent=%d",
             scanned,
             verified,
             mismatches,
             corrections_recorded,
+            silver_labels,
             skipped_recent,
         )
         return {
@@ -329,12 +401,20 @@ class BackgroundVerifier:
             "verified": verified,
             "mismatches": mismatches,
             "corrections_recorded": corrections_recorded,
+            "silver_labels": silver_labels,
+            "eval_records": eval_records,
         }
 
     def stats_dict(self) -> dict[str, Any]:
         with self._lock:
             stats = dict(self.stats)
         stats["learner"] = self.learner.stats()
+        stats["asr_eval"] = self.eval_store.stats()
+        stats["additional_engines"] = [
+            {"name": spec.name, "family": spec.independent_family, "url": spec.url}
+            for spec in self.asr_engines
+        ]
+        stats["automatic_labels_only"] = True
         return stats
 
 

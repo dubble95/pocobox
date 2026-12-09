@@ -62,7 +62,7 @@ class VoiceTelemetryLogger:
             self.command_clips_dir = Path(env_cmd_clips)
         self.max_bytes = max_bytes
         self.max_clip_files = max(10, int(os.environ.get("VOICE_WAKE_CLIP_MAX_FILES", "200")))
-        self.max_command_clip_files = max(10, int(os.environ.get("VOICE_COMMAND_CLIP_MAX_FILES", "100")))
+        self.max_command_clip_files = max(10, int(os.environ.get("VOICE_COMMAND_CLIP_MAX_FILES", "1000")))
         self.save_clips = os.environ.get("VOICE_SAVE_WAKE_CLIPS", "1").strip().lower() not in ("0", "false", "no", "off")
         self._lock = threading.Lock()
         self.enabled = os.environ.get("VOICE_TELEMETRY_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")

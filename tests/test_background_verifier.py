@@ -19,6 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "services"))
 sys.path.insert(0, str(REPO_ROOT / "services" / "lms_client"))
 
+from voice_control.asr_eval import AsrEvalStore  # noqa: E402
 from voice_control.background_verifier import BackgroundVerifier  # noqa: E402
 from voice_control.intent_schema import IntentAction  # noqa: E402
 
@@ -63,6 +64,7 @@ class TestBackgroundVerifierMismatchLogging(unittest.TestCase):
             max_clips_per_scan=10,
             min_age_sec=0.0,
             enabled=False,
+            eval_store=AsrEvalStore(self.clips_dir / "asr_eval" / "records.jsonl"),
         )
 
     def _write_clip(self, stem: str, meta: dict) -> None:

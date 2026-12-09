@@ -333,6 +333,7 @@ class VoiceController:
             interpreter=self.interpreter,
             telemetry=self.telemetry,
             clips_dir=self.telemetry.command_clips_dir,
+            learner=self.interpreter.adaptive_learner,
         )
 
         self._default_runtime_config: dict[str, Any] = {

@@ -125,3 +125,32 @@ ssh pocobox 'sudo systemctl restart pocobox-voice.service'
    ```sh
    ./tests/generate_audio_samples.sh
    ```
+
+---
+
+## 5. 자동 ASR 평가 데이터와 STT 모델 벤치마크
+
+`background_verifier`는 저장된 명령 클립을 실시간 엔진과 선택적 독립 검증 엔진으로 재인식하고, 모든 결과를 `/srv/pocobox/logs/asr_eval/records.jsonl`에 영구 보관합니다. 수동 라벨은 사용하지 않습니다.
+
+- **측정용 실버 라벨**: 서로 다른 모델 계열 2개 이상이 정규화된 전사에 동의할 때 생성합니다. 2/3 다수결도 측정 데이터로는 남습니다.
+- **자동 교정 후보**: 독립 검증 엔진들이 전원 동의하고 로컬 의도가 명확한 경우에만 등록합니다. 같은 쌍이 서로 다른 클립 2개에서 확인돼야 활성화됩니다.
+- `ignored_speech`, 단일 모델 추측, 의견이 갈리는 클립은 학습하지 않습니다. blind quiz에는 적응형 교정을 적용하지 않습니다.
+- 검증 오디오는 loopback·사설 IP·`.local` 엔드포인트로만 전송되며 프록시를 사용하지 않습니다.
+
+```sh
+# 실기기 누적 현황
+curl -s http://pocobox.local:8765/verifier/stats | python3 -m json.tool
+
+# Mac에서 저장된 엔진 결과를 leave-one-out 합의 기준으로 평가
+scp pocobox:/srv/pocobox/logs/asr_eval/records.jsonl /tmp/pocobox-asr-records.jsonl
+python3 tests/run_stt_benchmark.py --records /tmp/pocobox-asr-records.jsonl
+
+# 같은 클립을 추가 로컬/LAN STT 엔진으로 다시 인식해 지연·CER·의도 일치율 비교
+scp -r pocobox:/srv/pocobox/logs/command_clips /tmp/pocobox-command-clips
+python3 tests/run_stt_benchmark.py \
+  --records /tmp/pocobox-asr-records.jsonl \
+  --clips-dir /tmp/pocobox-command-clips \
+  --engine 'qwen=http://pocobox.local:8777|qwen3|qwen'
+```
+
+정확도 지표는 `exact_match`, `mean_cer`, `intent_accuracy`이며, 합의 기준이 부족한 모델은 `reference_samples=0`으로 표시합니다. 이 경우 정확도를 주장하지 않고 `pairwise_exact_agreement`와 `pairwise_intent_agreement`만 해석합니다. 독립 엔진은 `VOICE_ASR_EVAL_ENGINES`에 `name=url|engine|family` 형식으로 등록합니다.

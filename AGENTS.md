@@ -17,6 +17,8 @@ pocobox/
 │   ├── voice_control/          # Main always-on voice, TTS, quiz & display daemon
 │   │   ├── daemon.py           # HTTP API (:8765), SSE subtitles, hardware button trigger
 │   │   ├── adaptive_learning.py # Persistent local Korean ASR correction learner
+│   │   ├── asr_eval.py          # Automatic multi-STT silver labels, CER, and persistent eval dataset
+│   │   ├── background_verifier.py # Idle re-transcription, consensus data collection & safe learning
 │   │   ├── continuous_listener.py  # 24/7 mic capture, AEC3, RNNoise, Vosk wake-word, dynamic VAD
 │   │   ├── cloud_stt_intent.py # Local-first SenseVoice STT + rule fast-path + Gemini/OpenAI fallback
 │   │   ├── rule_parser.py      # Sub-ms offline Korean/English command & time/date parser
@@ -48,6 +50,9 @@ pocobox/
     ├── fixtures/audio/*.wav    # 16kHz mono PCM16 Korean/English audio fixtures
     ├── test_*.py               # Offline unittest suite (run before every commit/deploy)
     ├── test_adaptive_learning.py # Local ASR learning, persistence, and safety tests
+    ├── test_asr_eval.py          # Multi-engine consensus and automatic-learning safety tests
+    ├── test_stt_benchmark.py     # STT metric/reference independence tests
+    ├── run_stt_benchmark.py    # Replays accumulated clips against STT models (CER/intent/latency)
     ├── run_voice_benchmark.py  # Live TIDAL accuracy benchmark
     └── run_wake_regression.py  # Wake-word false-positive/true-positive regression runner
 ```

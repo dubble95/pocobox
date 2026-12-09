@@ -163,15 +163,20 @@ class KoreanAdaptiveLearner:
             self._prune_locked(self._pending, self.max_entries)
             return "pending"
 
-    def record_correction(self, source: str, target: str) -> str:
-        """Record a correction and return disabled/rejected/pending/active."""
+    def record_correction(self, source: str, target: str, *, allow_low_similarity: bool = False) -> str:
+        """Record a correction and return disabled/rejected/pending/active.
+
+        Low-similarity pairs are accepted only when the caller explicitly supplies
+        stronger evidence, such as unanimous independent-ASR consensus. The usual
+        two-distinct-confirmation requirement still applies before activation.
+        """
         if not self.enabled:
             return "disabled"
         clean_source = _clean_phrase(source)
         clean_target = _clean_phrase(target)
         if not self._valid_pair(clean_source, clean_target):
             return "rejected"
-        if jamo_phonetic_similarity(clean_source, clean_target) < self.min_similarity:
+        if not allow_low_similarity and jamo_phonetic_similarity(clean_source, clean_target) < self.min_similarity:
             return "rejected"
 
         now = time.time()
