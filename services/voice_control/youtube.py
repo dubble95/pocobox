@@ -756,6 +756,19 @@ def _pick_youtube_formats(
     return None, video, audio
 
 
+def _youtube_mime(fmt: dict[str, Any] | None, default: str) -> str:
+    """Map a yt-dlp format's container extension to an MSE MIME type."""
+    if not fmt:
+        return default
+    ext = str(fmt.get("ext") or "").lower()
+    return {
+        "mp4": "video/mp4" if default.startswith("video") else "audio/mp4",
+        "m4a": "audio/mp4",
+        "webm": "video/webm" if default.startswith("video") else "audio/webm",
+        "ogg": "audio/ogg",
+    }.get(ext, default)
+
+
 def resolve_youtube_media(video_id: str) -> dict[str, Any] | None:
     """Resolve playable stream URLs (and metadata) for a YouTube video via yt-dlp."""
     video_id = str(video_id or "").strip()
@@ -784,6 +797,7 @@ def resolve_youtube_media(video_id: str) -> dict[str, Any] | None:
         media["muxed_codecs"] = ",".join(
             c for c in (str(muxed.get("vcodec")), str(muxed.get("acodec"))) if c and c != "none"
         )
+        media["muxed_mime"] = _youtube_mime(muxed, "video/mp4")
         media["height"] = muxed.get("height") or 0
     else:
         if video_fmt is None:
@@ -791,10 +805,12 @@ def resolve_youtube_media(video_id: str) -> dict[str, Any] | None:
             return None
         media["video_url"] = video_fmt["url"]
         media["video_codecs"] = str(video_fmt.get("vcodec"))
+        media["video_mime"] = _youtube_mime(video_fmt, "video/mp4")
         media["height"] = video_fmt.get("height") or 0
         if audio_fmt is not None:
             media["audio_url"] = audio_fmt["url"]
             media["audio_codecs"] = str(audio_fmt.get("acodec"))
+            media["audio_mime"] = _youtube_mime(audio_fmt, "audio/mp4")
     _YOUTUBE_MEDIA_CACHE[video_id] = (now + _YOUTUBE_MEDIA_TTL_SEC, media)
     return dict(media)
 

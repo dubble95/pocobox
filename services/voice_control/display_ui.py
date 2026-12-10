@@ -831,7 +831,7 @@ DISPLAY_HTML = r"""<!doctype html>
 
   window.onYouTubeIframeAPIReady = function() {
     ytApiLoaded = true;
-    if (ytQueue.length > 0 && ytActive && !ytPlayer) {
+    if (ytQueue.length > 0 && ytActive && !ytPlayer && !ytVideoMode && !ytVideoEl) {
       const vid = ytQueue[ytIndex] ? ytQueue[ytIndex].id : "";
       if (vid) initYtPlayer(vid);
     }
@@ -1026,8 +1026,8 @@ DISPLAY_HTML = r"""<!doctype html>
       onYtMediaError();
       return;
     }
-    const mimeVideo = "video/mp4; codecs=\"" + (info.muxed_codecs || info.video_codecs) + "\"";
-    const mimeAudio = info.audio_url ? "audio/mp4; codecs=\"" + info.audio_codecs + "\"" : null;
+    const mimeVideo = (info.muxed_mime || info.video_mime || "video/mp4") + "; codecs=\"" + (info.muxed_codecs || info.video_codecs) + "\"";
+    const mimeAudio = info.audio_url ? (info.audio_mime || "audio/mp4") + "; codecs=\"" + info.audio_codecs + "\"" : null;
     const canMuxed = Boolean(info.muxed_url) && MediaSource.isTypeSupported(mimeVideo);
     const canSplit = Boolean(info.video_url) && MediaSource.isTypeSupported(mimeVideo)
       && (!info.audio_url || (Boolean(mimeAudio) && MediaSource.isTypeSupported(mimeAudio)));
@@ -1107,6 +1107,25 @@ DISPLAY_HTML = r"""<!doctype html>
       return;
     }
     startYtMediaMse(cur, info);
+  }
+
+  // MSE-first playback: the YouTube IFrame embed is the last resort because
+  // WEB_EMBEDDED_PLAYER streams are increasingly rejected (auth errors) by
+  // YouTube, which made every video skip after a few seconds.
+  async function startYtCurrent(cur, allowIframeFallback) {
+    if (!cur) return;
+    showSubtitle("info", "YouTube", "영상을 불러오는 중...", cur.title || "", 2500);
+    const info = await fetchYtStreamInfo(cur);
+    if (!ytActive || ytQueue[ytIndex] !== cur) return;
+    if (info) {
+      initYtVideoEl(cur);
+      loadYtMediaStream(cur);
+      return;
+    }
+    reportYtMediaIssue("stream-info-missing", cur.id);
+    if (allowIframeFallback !== false && ytApiLoaded && window.YT && window.YT.Player) {
+      initYtPlayer(cur.id);
+    }
   }
 
   function onYtMediaError() {
@@ -1216,7 +1235,13 @@ DISPLAY_HTML = r"""<!doctype html>
     }
   }
 
-  function onYtError() {
+  function onYtError(event) {
+    reportYtMediaIssue("iframe-error", JSON.stringify({
+      code: event && typeof event.data === "number" ? event.data : null,
+      id: (ytQueue[ytIndex] || {}).id || "",
+      index: ytIndex,
+      apiLoaded: ytApiLoaded
+    }));
     const cur = ytQueue[ytIndex];
     if (cur && cur.category === "direct") {
       showSubtitle("info", "YouTube", "이 영상은 재생할 수 없습니다.", "링크를 확인해주세요", 3000);
@@ -1282,15 +1307,7 @@ DISPLAY_HTML = r"""<!doctype html>
     }
 
     loadYouTubeIframeApi();
-    const cur = ytQueue[ytIndex];
-    if (cur) {
-      if (cur.stream) {
-        initYtVideoEl(cur);
-        loadYtMediaStream(cur);
-      } else if (ytApiLoaded && window.YT && window.YT.Player) {
-        initYtPlayer(cur.id);
-      }
-    }
+    startYtCurrent(ytQueue[ytIndex]);
     updateYtUi();
     resetYtControlsTimer();
     showYtTapBadge("▶");
@@ -1328,9 +1345,8 @@ DISPLAY_HTML = r"""<!doctype html>
     if (ytQueue.length === 0) return;
     ytIndex = ((index % ytQueue.length) + ytQueue.length) % ytQueue.length;
     const cur = ytQueue[ytIndex];
-    if (cur && (ytVideoMode || cur.stream)) {
-      initYtVideoEl(cur);
-      loadYtMediaStream(cur);
+    if (cur) {
+      startYtCurrent(cur);
     } else if (ytPlayer && ytPlayer.loadVideoById) {
       try { ytPlayer.loadVideoById(cur.id); } catch (_) {}
     }
