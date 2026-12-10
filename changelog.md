@@ -2,6 +2,11 @@
 
 PocoBox의 완료된 작업 기록입니다.
 
+## 2026-12-10
+
+- [x] [완료 2026-12-10] PulseAudio 클라이언트 autospawn 차단 — PulseAudio `pa_memexport_put` ABRT 직후 비systemd 데몬이 pid 파일을 점유해 `pocobox-pulseaudio.service`가 62회 재시작 후 `start-limit-hit`이 된 문제를 확인했다. 공식 `/etc/pulse/client.conf.d`에 `autospawn=no`를 설치하고, 데몬 정지 상태 음성 시험에서 자동 생성 0건, 복구 후 systemd 소유 프로세스 1개·`MainPID`와 pid 파일 일치·NRestarts 0·`active`를 검증했다. 내장 mic RUNNING, speaker sinks, USB DAC card0, `/health`·`/ready` 200을 유지했고 전체 294건 OK(skip 3), dry-run 100/100, 라이브 E2E 3/3를 통과했다. 커밋 `634a83d` main push·배포, UI 213. ABRT 원인 자체는 별도 TODO V19로 남겼다.
+- [x] [완료 2026-12-10] 전체 음성·오디오 파이프라인 일일 조사와 기준선 검증 — clean worktree `0b8288f`에서 baseline/final 294건 OK(skip 3), 의도 169/169, 실기기 dry-run 100/100, 라이브 E2E 3/3를 확인했다. wake·VAD·AEC/RNNoise·SenseVoice·ASR 교정·intent·TTS·LMS/TIDAL·Squeezelite·USB DAC·display의 공식 최신 자료를 대조했고, sherpa-onnx 2.0.4의 Supertonic NFKD/chunk 수정은 실기기 paired A/B가 필요해 TODO V20으로만 등록했다. 기존 D04/V15/D10은 중복 등록하지 않았다. 상세 내용은 `docs/reports/pipeline-research-2026-12-10.md`에 기록했다.
+
 ## 2026-12-09
 
 - [x] [완료 2026-12-09] 자동 ASR 평가 데이터셋·STT 모델 벤치마크 도입 — 수동 라벨 없이 명령 클립별 실시간/독립 엔진 전사·지연·품질·암묵적 반복 증거를 `/srv/pocobox/logs/asr_eval/records.jsonl`(0600)에 영구 축적하고, 서로 다른 모델 계열 2개 이상의 합의만 실버 라벨로 사용한다. 자동 교정은 독립 검증 엔진 전원 동의·명확한 로컬 의도·서로 다른 클립 2회 확인이 모두 필요하며 `ignored_speech`와 blind quiz는 제외한다. 배포 후 102개 레코드를 축적하고 voice 재시작 후 재처리 0건·오류 0건·`/ready` 200·라이브 E2E 3/3를 확인했다. `run_stt_benchmark.py`는 leave-one-out 합의 기준과 pairwise 일치율, CER·의도 정확도·coverage·지연 p50/p95를 측정하며 명령/배경 대화를 분리한다. fixture 8개에서 SenseVoice는 exact 87.5%·CER 2.08%·의도 100%·p50 226.7ms, Qwen3는 62.5%·26.52%·87.5%·8,656.85ms였다. Mac Whisper small/turbo는 각각 exact 87.5/100%였으나 실제 `버전 몇이냐` 클립은 모두 오인식했으므로 실시간 SenseVoice와 활성 교정 0건을 유지하고 Qwen3 상시 reviewer는 1.16GiB RSS로 기각했다. 커밋 `6a42d2a`, `515cc0b` 푸시, 런타임 커밋 배포 완료. 상세 내용은 `docs/reports/pipeline-research-2026-12-09-asr-eval-loop.md`에 기록했다.
