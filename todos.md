@@ -8,7 +8,3 @@
 ## 2026-12-09 후속 실험
 
 - TODO-2026-12-09 (D10): Firefox ESR 153.9.0 보안 패치를 **Alpine v3.24/aarch64 공식 패키지로만** 업데이트. Mozilla `mfsa2026-138`은 high impact 수정 다수를 포함하지만, 2026-12-09 기준 공식 v3.24 패키지와 기기 `apk policy` 모두 153.8.0-r0만 제공해 **blocked**다. v3.25 저장소 혼용·수동 tarball 설치·OS 전체 업그레이드는 금지한다. 공식 v3.24에 153.9.0-r0 이상이 배포되면 동일 ESR 패키지만 업데이트하고 kiosk 자동 기동, `/display` Now Playing·SSE, `/dashboard`, 터치/회전, Firefox/cage 자동 복구를 검증한다.
-
-## 2026-12-10 후속 실험
-
-- TODO-2026-12-10 (V20): sherpa-onnx 2.0.4를 2.0.3 운영 컨테이너와 **격리 paired A/B**. 2026-12-09 정식 릴리스에 Supertonic NFKD 전처리와 reference-compatible chunking이 포함됐다. SenseVoice 2024-07-17 INT8 모델·`lang=ko`는 고정하고, STT 전사/CER·의도·p50/p95가 회귀하지 않는지 먼저 확인한다. TTS는 full-width `！？`, emoji, `www.example.com`, `3.14`, `U.S.`, `e.g.`, 인용부호와 한국어/영어 문장에서 텍스트 전처리·첫 오디오 p50/p95·성공률·RSS를 비교한다. warmup 후 각 5쌍, 명확한 정확도 이득과 허용 가능한 지연/자원 결과가 없으면 2.0.3 유지. 운영 모델 교체·주요 의존성 업그레이드 금지, 실험 이미지/임시 모델은 종료 시 정리한다.
