@@ -671,17 +671,28 @@ def _ytdlp_command() -> list[str]:
     ]
 
 
+# googlevideo now rejects android_vr stream URLs with HTTP 403 (PO-token style
+# enforcement), while android_sdkless (VISIONOS streams) and ios_producer still
+# serve full-quality unthrottled streams. Tried in order before a plain extract.
+_YOUTUBE_PLAYER_CLIENT_FALLBACKS = ("android_sdkless", "ios_producer")
+
+
 def run_youtube_extractor(args: list[str], timeout: float | None = None) -> str:
     """Run the standalone yt-dlp binary shared with the LMS YouTube plugin.
 
-    The android_vr player client is requested first: googlevideo throttles the
-    default producer client to a few hundred kbps, which stalls video playback.
+    A player client override (YOUTUBE_PLAYER_CLIENT) is tried first, then the
+    known-working fallback clients, and finally yt-dlp's own default client.
     """
     effective_timeout = timeout or float(os.environ.get("YOUTUBE_YTDLP_TIMEOUT", "25"))
-    player_client = os.environ.get("YOUTUBE_PLAYER_CLIENT", "android_vr").strip()
+    player_client = os.environ.get("YOUTUBE_PLAYER_CLIENT", "").strip()
+    clients: list[str] = [player_client] if player_client and player_client != "default" else []
+    for fallback in _YOUTUBE_PLAYER_CLIENT_FALLBACKS:
+        if fallback not in clients:
+            clients.append(fallback)
     attempts: list[list[str]] = []
-    if player_client and player_client != "default" and "--extractor-args" not in args:
-        attempts.append(["--extractor-args", f"youtube:player_client={player_client}", *args])
+    if "--extractor-args" not in args:
+        for client in clients:
+            attempts.append(["--extractor-args", f"youtube:player_client={client}", *args])
     attempts.append(args)
 
     last_error: Exception | None = None

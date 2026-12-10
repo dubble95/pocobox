@@ -626,6 +626,38 @@ class TestDaemonYouTubeEndpointsAndState(unittest.TestCase):
         self.assertIsNone(video2)
         self.assertIsNone(audio2)
 
+    def test_run_youtube_extractor_falls_back_to_working_clients(self) -> None:
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, **kwargs):
+            joined = " ".join(cmd)
+            calls.append(cmd)
+            if "player_client=android_sdkless" in joined:
+                return mock.Mock(returncode=1, stdout="", stderr="403 Forbidden")
+            return mock.Mock(returncode=0, stdout="ok", stderr="")
+
+        env = {"YOUTUBE_YTDLP_BINARY": "/fake/yt-dlp"}
+        with mock.patch.dict(os.environ, env, clear=False), \
+             mock.patch("voice_control.youtube.subprocess.run", side_effect=fake_run):
+            out = voice_control.youtube.run_youtube_extractor(["-J", "https://www.youtube.com/watch?v=BqGTb4ZFAS8"])
+
+        self.assertEqual(out, "ok")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("player_client=android_sdkless", " ".join(calls[0]))
+        self.assertIn("player_client=ios_producer", " ".join(calls[1]))
+
+    def test_run_youtube_extractor_honors_client_override_first(self) -> None:
+        env = {"YOUTUBE_YTDLP_BINARY": "/fake/yt-dlp", "YOUTUBE_PLAYER_CLIENT": "tv"}
+        with mock.patch.dict(os.environ, env, clear=False), \
+             mock.patch(
+                 "voice_control.youtube.subprocess.run",
+                 return_value=mock.Mock(returncode=0, stdout="ok", stderr=""),
+             ) as mock_run:
+            out = voice_control.youtube.run_youtube_extractor(["-J", "https://www.youtube.com/watch?v=BqGTb4ZFAS8"])
+
+        self.assertEqual(out, "ok")
+        self.assertIn("player_client=tv", " ".join(mock_run.call_args.args[0]))
+
     def test_resolve_youtube_media_parses_and_caches(self) -> None:
         payload = {
             "title": "A Whole New World",
