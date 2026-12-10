@@ -14,6 +14,7 @@ ssh "${HOST}" 'mkdir -p /tmp/pocobox-deploy/voice_control /tmp/pocobox-deploy/st
 scp "${REPO_DIR}/infra/lms/docker-compose.yml" "${HOST}:/tmp/pocobox-deploy/"
 scp -r "${REPO_DIR}"/infra/stt/* "${HOST}:/tmp/pocobox-deploy/stt/"
 scp "${REPO_DIR}/infra/audio/pocobox-pulseaudio.service" "${HOST}:/tmp/pocobox-deploy/"
+scp "${REPO_DIR}/infra/audio/99-pocobox-no-autospawn.conf" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/audio/pocobox_aec3.cpp" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/audio/build-aec3.sh" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/squeezelite/squeezelite.env" "${HOST}:/tmp/pocobox-deploy/"
@@ -66,7 +67,7 @@ if command -v docker >/dev/null 2>&1; then
 fi
 systemd-analyze verify "${SRC}"/pocobox-*.service
 
-mkdir -p /srv/pocobox/lms/config /srv/pocobox/lms/music /srv/pocobox/lms/playlist /srv/pocobox/stt /srv/pocobox/bin/voice_control/assets /srv/pocobox/logs/wake_clips /srv/pocobox/logs/command_clips /etc/pocobox /var/lib/pocobox /etc/NetworkManager/conf.d /etc/systemd/sleep.conf.d /etc/systemd/system/greetd.service.d /home/user/.local/share/applications
+mkdir -p /srv/pocobox/lms/config /srv/pocobox/lms/music /srv/pocobox/lms/playlist /srv/pocobox/stt /srv/pocobox/bin/voice_control/assets /srv/pocobox/logs/wake_clips /srv/pocobox/logs/command_clips /etc/pocobox /var/lib/pocobox /etc/NetworkManager/conf.d /etc/systemd/sleep.conf.d /etc/systemd/system/greetd.service.d /etc/pulse/client.conf.d /home/user/.local/share/applications
 chown user:user /var/lib/pocobox
 
 install -m 0644 "${SRC}/docker-compose.yml" /srv/pocobox/lms/docker-compose.yml
@@ -132,6 +133,7 @@ fi
 install -m 0644 "${SRC}/greetd-kiosk.toml" /etc/pocobox/greetd-kiosk.toml
 
 install -m 0644 "${SRC}/pocobox-pulseaudio.service" /etc/systemd/system/pocobox-pulseaudio.service
+install -m 0644 "${SRC}/99-pocobox-no-autospawn.conf" /etc/pulse/client.conf.d/99-pocobox-no-autospawn.conf
 install -m 0644 "${SRC}/pocobox-squeezelite.service" /etc/systemd/system/pocobox-squeezelite.service
 install -m 0644 "${SRC}/pocobox-dac-autoplay.service" /etc/systemd/system/pocobox-dac-autoplay.service
 install -m 0644 "${SRC}/pocobox-llama.service" /etc/systemd/system/pocobox-llama.service

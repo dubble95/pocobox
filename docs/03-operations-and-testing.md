@@ -19,6 +19,8 @@
 | `pocobox-backlight.service` | 스마트 백라이트 제어 (재생/음성·퀴즈/터치 시 ON, 유휴 시 자동 OFF, `DISPLAY_BRIGHTNESS=1800/4095`) | `/sys/class/backlight/backlight` |
 | `avahi-daemon` | mDNS 브로드캐스트 (`pocobox.local`) | UDP 5353 |
 
+PulseAudio는 `pocobox-pulseaudio.service`만 데몬 수명을 관리합니다. `/etc/pulse/client.conf.d/99-pocobox-no-autospawn.conf`에서 클라이언트 autospawn을 끄므로, 데몬 크래시 직후 Firefox나 다른 클라이언트가 별도 PulseAudio를 띄워 systemd 재시작과 충돌하지 않습니다.
+
 방화벽 규칙은 `/etc/nftables.d/55_pocobox.nft`에 등록되어 있어 `3483`, `8765`, `9000`, `9090` 포트가 재부팅 후에도 유지됩니다.
 
 ---
