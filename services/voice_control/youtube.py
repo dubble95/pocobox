@@ -799,6 +799,16 @@ def resolve_youtube_media(video_id: str) -> dict[str, Any] | None:
     return dict(media)
 
 
+def evict_youtube_media_cache(video_id: str) -> None:
+    """Drop the cached stream URLs for a video so the next resolve is fresh.
+
+    googlevideo URLs that resolve successfully can still be rejected (HTTP 403)
+    at fetch time; without eviction the poisoned entry would keep being served
+    for hours and YouTube video playback would never recover from the fallback.
+    """
+    _YOUTUBE_MEDIA_CACHE.pop(str(video_id or "").strip(), None)
+
+
 def _flat_playlist_entries(
     source_url: str,
     playlist_id: str,

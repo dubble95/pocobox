@@ -77,6 +77,7 @@ from voice_control.tts import (  # noqa: E402
 from voice_control.weather import get_default_location  # noqa: E402
 from voice_control.youtube import (  # noqa: E402
     YouTubePlaybackManager,
+    evict_youtube_media_cache,
     extract_youtube_url,
     fetch_youtube_autoplay,
     fetch_youtube_playlist,
@@ -2832,7 +2833,7 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
             if not head_only:
                 self.wfile.write(data)
 
-        def _proxy_youtube_stream(self, stream_url: str, content_type: str) -> None:
+        def _proxy_youtube_stream(self, stream_url: str, content_type: str, cache_evict_key: str | None = None) -> None:
             """Stream a resolved googlevideo URL to the kiosk (same-origin, MSE-friendly)."""
             try:
                 req = urllib.request.Request(stream_url, headers={"User-Agent": "Mozilla/5.0 (PocoBox)"})
@@ -2866,6 +2867,11 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
                 return
             except Exception as exc:
                 log.warning("YouTube stream proxy failed: %s", exc)
+                if cache_evict_key:
+                    # The resolved (cached) URLs were rejected by googlevideo;
+                    # drop them so the next /youtube/stream resolve is fresh
+                    # instead of replaying the poisoned entry for hours.
+                    evict_youtube_media_cache(cache_evict_key)
                 try:
                     self._send_json(502, {"ok": False, "error": f"Stream proxy failed: {exc}"})
                 except Exception:
@@ -2966,7 +2972,7 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
                 if not media or not stream_url:
                     self._send_json(404, {"ok": False, "error": f"No {kind} stream for {vid}"})
                     return
-                self._proxy_youtube_stream(stream_url, f"{kind}/mp4")
+                self._proxy_youtube_stream(stream_url, f"{kind}/mp4", cache_evict_key=vid)
                 return
             if path == "/learning/entries":
                 learner = controller.interpreter.adaptive_learner if controller.interpreter else None

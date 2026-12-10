@@ -6,7 +6,9 @@ import json
 import os
 import sys
 import threading
+import time
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 from unittest import mock
@@ -744,6 +746,45 @@ class TestDaemonYouTubeEndpointsAndState(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(timeout=3.0)
+
+    def test_media_endpoint_evicts_cache_when_stream_fetch_fails(self) -> None:
+        vid = "BqGTb4ZFAS8"
+        voice_control.youtube._YOUTUBE_MEDIA_CACHE[vid] = (
+            time.time() + 300.0,
+            {"title": "T", "video_url": "http://googlevideo/broken"},
+        )
+        server = VoiceHTTPServer(("127.0.0.1", 0), make_handler(self.ctrl))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{server.server_port}/youtube/media?vid={vid}&kind=video",
+                method="GET",
+            )
+
+            real_urlopen = urllib.request.urlopen
+
+            def reject(req, timeout=None):
+                if str(getattr(req, "full_url", "")).startswith("http://googlevideo/"):
+                    raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)
+                return real_urlopen(req, timeout=timeout)
+
+            with mock.patch("voice_control.daemon.resolve_youtube_media", return_value={"video_url": "http://googlevideo/broken"}), \
+                 mock.patch("voice_control.daemon.urllib.request.urlopen", side_effect=reject), \
+                 self.assertRaises(urllib.error.HTTPError):
+                urllib.request.urlopen(req, timeout=3.0)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3.0)
+        self.assertNotIn(vid, voice_control.youtube._YOUTUBE_MEDIA_CACHE)
+
+    def test_evict_youtube_media_cache(self) -> None:
+        vid = "ZbO9PBdFRdc"
+        voice_control.youtube._YOUTUBE_MEDIA_CACHE[vid] = (time.time() + 300.0, {"video_url": "v"})
+        voice_control.youtube.evict_youtube_media_cache(vid)
+        self.assertNotIn(vid, voice_control.youtube._YOUTUBE_MEDIA_CACHE)
+        voice_control.youtube.evict_youtube_media_cache("")  # no-op for blank ids
 
     def test_lms_autoplay_worker_appends_mix_to_lms_queue(self) -> None:
         video = youtube_video_from_url("https://youtu.be/BqGTb4ZFAS8")
