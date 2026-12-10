@@ -1313,14 +1313,14 @@ DISPLAY_HTML = r"""<!doctype html>
     const cur = ytQueue[ytIndex];
     if (!cur) return;
     const isClassic = ytCategory === "classic" || cur.category === "classic";
-    const isDirect = cur.category === "direct";
+    const isDirect = cur.category === "direct" || cur.category === "playlist";
     const tEl = document.getElementById("ytMainTitle");
     const sEl = document.getElementById("ytSubTitle");
     const qEl = document.getElementById("ytQueueBadge");
     const bEl = document.getElementById("ytBadgeText");
-    if (bEl) bEl.textContent = isDirect ? "📺 YOUTUBE" : (isClassic ? "🎻 CLASSIC" : "📺 K-POP MV");
+    if (bEl) bEl.textContent = isDirect ? (cur.category === "playlist" ? "📺 PLAYLIST" : "📺 YOUTUBE") : (isClassic ? "🎻 CLASSIC" : "📺 K-POP MV");
     if (tEl) tEl.textContent = cur.title || (isClassic ? "클래식 명곡 연주" : "K-POP 뮤직비디오");
-    if (sEl) sEl.textContent = isDirect ? "입력한 링크 재생" : (cur.artist ? (cur.artist + (isClassic ? " · 명품 연주 연속 재생" : " · K-POP 연속 재생")) : "연속 재생 중");
+    if (sEl) sEl.textContent = isDirect ? (cur.category === "playlist" ? "플레이리스트 연속 재생" : "입력한 링크 재생") : (cur.artist ? (cur.artist + (isClassic ? " · 명품 연주 연속 재생" : " · K-POP 연속 재생")) : "연속 재생 중");
     if (qEl) qEl.textContent = "🔊 " + ytVolume + "% · " + (ytIndex + 1) + " / " + ytQueue.length;
   }
 

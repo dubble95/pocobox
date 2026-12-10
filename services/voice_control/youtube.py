@@ -592,6 +592,10 @@ def extract_youtube_url(text: str) -> str | None:
             path_parts = [part for part in parsed.path.split("/") if part]
             if parsed.path.rstrip("/") == "/watch":
                 video_id = urllib.parse.parse_qs(parsed.query).get("v", [""])[0]
+            elif parsed.path.rstrip("/") == "/playlist":
+                playlist_id = urllib.parse.parse_qs(parsed.query).get("list", [""])[0].strip()
+                if re.fullmatch(r"[a-zA-Z0-9_-]+", playlist_id):
+                    return f"https://www.youtube.com/playlist?{urllib.parse.urlencode({'list': playlist_id})}"
             elif len(path_parts) >= 2 and path_parts[0].lower() in {"shorts", "live", "embed", "v"}:
                 video_id = path_parts[1]
         if video_id and _YOUTUBE_VIDEO_ID_RE.fullmatch(video_id):
@@ -607,13 +611,33 @@ def extract_youtube_url(text: str) -> str | None:
     return None
 
 
-def youtube_video_from_url(text: str) -> dict[str, Any] | None:
-    """Build an immediately playable queue item without a YouTube search request."""
+def youtube_playlist_from_url(text: str) -> dict[str, Any] | None:
+    """Detect a playlist-only YouTube URL (youtube.com/playlist?list=...)."""
     url = extract_youtube_url(text)
     if not url:
         return None
+    parsed = urllib.parse.urlparse(url)
+    if parsed.path.rstrip("/") != "/playlist":
+        return None
+    playlist_id = urllib.parse.parse_qs(parsed.query).get("list", [""])[0]
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", playlist_id):
+        return None
+    return {
+        "playlist_id": playlist_id,
+        "url": url,
+        "category": "playlist",
+    }
+
+
+def youtube_video_from_url(text: str) -> dict[str, Any] | None:
+    """Build an immediately playable queue item without a YouTube search request."""
+    url = extract_youtube_url(text)
+    if not url or "/playlist?" in url:
+        return None
     params = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
-    video_id = params["v"][0]
+    video_id = params.get("v", [""])[0]
+    if not _YOUTUBE_VIDEO_ID_RE.fullmatch(video_id):
+        return None
     playlist_id = params.get("list", [""])[0]
     raw_index = params.get("index", ["1"])[0]
     return {
@@ -764,17 +788,13 @@ def resolve_youtube_media(video_id: str) -> dict[str, Any] | None:
     return dict(media)
 
 
-def fetch_youtube_autoplay(video: dict[str, Any], limit: int = 40) -> list[dict[str, Any]]:
-    """Resolve a video's YouTube mix into LMS-playable items without embedding."""
-    video_id = str(video.get("id") or "").strip()
-    if not _YOUTUBE_VIDEO_ID_RE.fullmatch(video_id):
-        return [video] if video else []
-    limit = max(2, min(100, int(limit)))
-    playlist_id = str(video.get("playlist_id") or f"RD{video_id}")
-    source_url = str(video.get("url") or f"https://www.youtube.com/watch?v={video_id}")
-    if "list=" not in source_url:
-        source_url += f"&list={playlist_id}"
-
+def _flat_playlist_entries(
+    source_url: str,
+    playlist_id: str,
+    limit: int,
+    category: str = "direct",
+) -> list[dict[str, Any]] | None:
+    """Extract a flat YouTube playlist/mix listing; None when extraction fails."""
     try:
         stdout = run_youtube_extractor([
             "--flat-playlist",
@@ -786,8 +806,8 @@ def fetch_youtube_autoplay(video: dict[str, Any], limit: int = 40) -> list[dict[
         ])
         payload = json.loads(stdout)
     except (ValueError, subprocess.SubprocessError, OSError) as exc:
-        log.warning("YouTube mix extraction unavailable: %s", exc)
-        return [{**video, "playlist_id": playlist_id}]
+        log.warning("YouTube playlist extraction unavailable (%s): %s", source_url, exc)
+        return None
 
     entries: list[dict[str, Any]] = []
     for index, entry in enumerate(payload.get("entries") or []):
@@ -798,13 +818,44 @@ def fetch_youtube_autoplay(video: dict[str, Any], limit: int = 40) -> list[dict[
             "id": entry_id,
             "title": str(entry.get("title") or "YouTube 동영상"),
             "artist": str(entry.get("uploader") or entry.get("channel") or ""),
-            "category": "direct",
+            "category": category,
             "thumbnail": f"https://i.ytimg.com/vi/{entry_id}/hqdefault.jpg",
             "url": f"https://www.youtube.com/watch?v={entry_id}",
             "duration": entry.get("duration"),
             "playlist_id": playlist_id,
             "playlist_index": index,
         })
+    return entries
+
+
+def fetch_youtube_playlist(playlist_id: str, limit: int = 100) -> list[dict[str, Any]]:
+    """Resolve a YouTube playlist (PL/OL/RD...) into directly playable queue items."""
+    playlist_id = str(playlist_id or "").strip()
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", playlist_id):
+        return []
+    limit = max(2, min(200, int(limit)))
+    return _flat_playlist_entries(
+        f"https://www.youtube.com/playlist?list={playlist_id}",
+        playlist_id,
+        limit,
+        category="playlist",
+    ) or []
+
+
+def fetch_youtube_autoplay(video: dict[str, Any], limit: int = 40) -> list[dict[str, Any]]:
+    """Resolve a video's YouTube mix into LMS-playable items without embedding."""
+    video_id = str(video.get("id") or "").strip()
+    if not _YOUTUBE_VIDEO_ID_RE.fullmatch(video_id):
+        return [video] if video else []
+    limit = max(2, min(100, int(limit)))
+    playlist_id = str(video.get("playlist_id") or f"RD{video_id}")
+    source_url = str(video.get("url") or f"https://www.youtube.com/watch?v={video_id}")
+    if "list=" not in source_url:
+        source_url += f"&list={playlist_id}"
+
+    entries = _flat_playlist_entries(source_url, playlist_id, limit)
+    if entries is None:
+        return [{**video, "playlist_id": playlist_id}]
     if not entries:
         return [{**video, "playlist_id": playlist_id}]
 

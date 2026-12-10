@@ -34,9 +34,11 @@ from voice_control.youtube import (  # noqa: E402
     extract_video_id_from_url_or_thumb,
     extract_youtube_url,
     fetch_youtube_autoplay,
+    fetch_youtube_playlist,
     get_kpop_playlist,
     is_youtube_short,
     search_youtube_videos,
+    youtube_playlist_from_url,
     youtube_video_from_url,
 )
 
@@ -101,9 +103,48 @@ class TestYouTubeRuleParser(unittest.TestCase):
         self.assertEqual(item["playlist_index"], 1)
         self.assertEqual(item["id"], "BqGTb4ZFAS8")
 
+    def test_playlist_url_routes_to_direct_play(self) -> None:
+        cases = [
+            "https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI",
+            "https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI&index=3",
+            "유튜브에서 https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI 틀어줘",
+            "https://m.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI",
+        ]
+        for text in cases:
+            with self.subTest(text=text):
+                intent = parse_command(text)
+                self.assertEqual(intent.action, IntentAction.PLAY_YOUTUBE)
+                self.assertEqual(
+                    intent.query,
+                    "https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI",
+                )
+                self.assertEqual(intent.provider, "youtube-url")
+                item = youtube_video_from_url(intent.query)
+                self.assertIsNone(item)
+                playlist = youtube_playlist_from_url(intent.query)
+                self.assertEqual(playlist["playlist_id"], "PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI")
+                self.assertEqual(playlist["category"], "playlist")
+
+    def test_watch_url_with_playlist_is_video_not_playlist_only(self) -> None:
+        text = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI"
+        playlist = youtube_playlist_from_url(text)
+        self.assertIsNone(playlist)
+        item = youtube_video_from_url(text)
+        self.assertEqual(item["id"], "dQw4w9WgXcQ")
+        self.assertEqual(item["playlist_id"], "PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI")
+
+    def test_playlist_url_requires_list_param(self) -> None:
+        cases = [
+            "https://www.youtube.com/playlist",
+            "https://www.youtube.com/playlist?list=",
+            "https://www.youtube.com/playlist?list=한글",
+        ]
+        for text in cases:
+            with self.subTest(text=text):
+                self.assertIsNone(youtube_playlist_from_url(text))
+
     def test_non_video_or_non_youtube_urls_are_not_direct_play_commands(self) -> None:
         cases = [
-            "https://www.youtube.com/playlist?list=PL123",
             "https://www.youtube.com/watch?v=too-short",
             "https://example.com/watch?v=dQw4w9WgXcQ",
             "https://notyoutube.com/watch?v=dQw4w9WgXcQ",
@@ -274,6 +315,33 @@ class TestYouTubeCatalogAndPlaybackManager(unittest.TestCase):
         command = mock_run.call_args.args[0]
         self.assertEqual(command[0], "/fake/yt-dlp")
         self.assertIn("--flat-playlist", command)
+
+    def test_fetch_youtube_playlist_resolves_entries(self) -> None:
+        payload = {
+            "entries": [
+                {"id": "dQw4w9WgXcQ", "title": "First", "uploader": "Channel A"},
+                {"id": "invalid-id!", "title": "Bad"},
+                {"id": "4UM55ZuZdNo", "title": "Second", "duration": 210},
+            ]
+        }
+        completed = mock.Mock(returncode=0, stdout=json.dumps(payload), stderr="")
+        with mock.patch.dict(os.environ, {"YOUTUBE_YTDLP_BINARY": "/fake/yt-dlp"}), \
+             mock.patch("voice_control.youtube.subprocess.run", return_value=completed) as mock_run:
+            items = fetch_youtube_playlist("PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI")
+        self.assertEqual([item["id"] for item in items], ["dQw4w9WgXcQ", "4UM55ZuZdNo"])
+        self.assertTrue(all(item["category"] == "playlist" for item in items))
+        self.assertTrue(all(item["playlist_id"] == "PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI" for item in items))
+        self.assertEqual(items[0]["playlist_index"], 0)
+        self.assertEqual(items[1]["playlist_index"], 2)
+        command = mock_run.call_args.args[0]
+        self.assertIn("https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI", command)
+
+    def test_fetch_youtube_playlist_rejects_bad_ids_and_failures(self) -> None:
+        self.assertEqual(fetch_youtube_playlist(""), [])
+        self.assertEqual(fetch_youtube_playlist("not a list!"), [])
+        with mock.patch.dict(os.environ, {"YOUTUBE_YTDLP_BINARY": "/fake/yt-dlp"}), \
+             mock.patch("voice_control.youtube.subprocess.run", side_effect=OSError("boom")):
+            self.assertEqual(fetch_youtube_playlist("PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI"), [])
 
     def test_search_youtube_videos_curated_fallback(self) -> None:
         res = search_youtube_videos("뉴진스")
@@ -666,6 +734,76 @@ class TestDaemonYouTubeEndpointsAndState(unittest.TestCase):
         )
         self.assertEqual(self.ctrl.youtube_lms_videos[-1]["id"], "4UM55ZuZdNo")
         self.ctrl.youtube_lms_videos = []
+
+    def test_playlist_url_intent_loads_display_queue(self) -> None:
+        intent = parse_command("https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI")
+        playlist_items = [
+            {"id": f"vid{i:08d}", "title": f"Song {i}", "category": "playlist",
+             "playlist_id": "PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI"} for i in range(3)
+        ]
+        with mock.patch("voice_control.daemon.fetch_youtube_playlist", return_value=playlist_items) as mock_fetch, \
+             mock.patch.object(self.ctrl, "route_youtube_to_dac_if_available"), \
+             mock.patch.object(self.ctrl.events, "publish") as mock_publish:
+            res = self.ctrl.handle_youtube_intent(intent)
+
+        self.assertTrue(res.ok)
+        self.assertIn("플레이리스트", res.message)
+        self.assertIn("3곡", res.message)
+        mock_fetch.assert_called_once_with("PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI")
+        self.assertTrue(self.ctrl.youtube.active)
+        self.assertTrue(self.ctrl.youtube.playing)
+        self.assertFalse(self.ctrl.youtube_lms_active)
+        self.assertEqual(self.ctrl.youtube.query, "https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI")
+        self.assertEqual(len(self.ctrl.youtube.queue), 3)
+        self.assertEqual(self.ctrl.youtube.queue[0]["category"], "playlist")
+        self.ctrl.lms.pause.assert_called_with("02:70:6f:63:6f:01", 1)
+        published = next(c.args[0] for c in mock_publish.call_args_list if c.args[0].get("type") == "youtube_play")
+        self.assertEqual(published["videos"], playlist_items)
+        self.assertEqual(published["index"], 0)
+        # Continuous playback wraps to the first playlist entry after the last one
+        self.ctrl.youtube.next_video()
+        self.ctrl.youtube.next_video()
+        self.assertEqual(self.ctrl.youtube.next_video()["id"], "vid00000000")
+        self.ctrl.handle_youtube_intent(VoiceIntent(action=IntentAction.STOP_YOUTUBE))
+        self.assertFalse(self.ctrl.youtube.active)
+
+    def test_playlist_fetch_failure_reports_error(self) -> None:
+        intent = parse_command("https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI")
+        with mock.patch("voice_control.daemon.fetch_youtube_playlist", return_value=[]):
+            res = self.ctrl.handle_youtube_intent(intent)
+        self.assertFalse(res.ok)
+        self.assertIn("플레이리스트", res.message)
+        self.assertFalse(self.ctrl.youtube.active)
+
+    def test_youtube_play_endpoint_accepts_playlist_url(self) -> None:
+        server = VoiceHTTPServer(("127.0.0.1", 0), make_handler(self.ctrl))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            playlist_items = [
+                {"id": f"vid{i:08d}", "title": f"Song {i}", "category": "playlist"} for i in range(2)
+            ]
+            payload = json.dumps({"url": "https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI"}).encode("utf-8")
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{server.server_port}/youtube/play",
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with mock.patch("voice_control.daemon.fetch_youtube_playlist", return_value=playlist_items) as mock_fetch, \
+                 mock.patch.object(self.ctrl, "route_youtube_to_dac_if_available"), \
+                 urllib.request.urlopen(req, timeout=3.0) as response:
+                body = json.loads(response.read().decode("utf-8"))
+            self.assertEqual(response.status, 200)
+            self.assertTrue(body["ok"])
+            mock_fetch.assert_called_once_with("PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI")
+            self.assertEqual(body["details"]["youtube"]["total"], 2)
+            self.assertEqual(body["details"]["youtube"]["current"]["category"], "playlist")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3.0)
+        self.ctrl.handle_youtube_intent(VoiceIntent(action=IntentAction.STOP_YOUTUBE))
 
     def test_youtube_play_endpoint_accepts_url(self) -> None:
         server = VoiceHTTPServer(("127.0.0.1", 0), make_handler(self.ctrl))

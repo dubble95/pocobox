@@ -79,10 +79,12 @@ from voice_control.youtube import (  # noqa: E402
     YouTubePlaybackManager,
     extract_youtube_url,
     fetch_youtube_autoplay,
+    fetch_youtube_playlist,
     get_kpop_playlist,
     resolve_youtube_media,
     search_youtube_videos,
     youtube_lms_url,
+    youtube_playlist_from_url,
     youtube_video_from_url,
 )
 
@@ -2255,6 +2257,34 @@ class VoiceController:
         except Exception as exc:
             return ExecutionResult(ok=False, action=act, message=f"유튜브 재생 제어 실패: {exc}", intent=intent.to_dict())
 
+    def _start_display_youtube_queue(self, videos: list[dict[str, Any]], query: str, disp_query: str, start_index: int = 0) -> None:
+        """Load a video queue for continuous on-display playback and broadcast it to the kiosk."""
+        self.youtube_lms_active = False
+        self._youtube_lms_generation += 1
+
+        # Pause LMS playback so audio does not clash
+        try:
+            pid = self.lms.resolve_player_id(self.player_name)
+            self.lms.pause(pid, 1)
+        except Exception:
+            pass
+
+        # Route YouTube/browser audio through external USB DAC if present
+        self.route_youtube_to_dac_if_available()
+
+        self.youtube.load_queue(videos, query=query, start_index=start_index)
+        self._wake_display(30.0)
+
+        # Broadcast to display kiosk via SSE
+        self.events.publish({
+            "type": "youtube_play",
+            "query": query,
+            "display_query": disp_query,
+            "videos": videos,
+            "index": start_index,
+            "ts": time.time(),
+        })
+
     def handle_youtube_intent(self, intent: VoiceIntent, dry_run: bool = False) -> ExecutionResult:
         """Handle YouTube and continuous K-Pop music video streaming commands."""
         t0 = time.monotonic()
@@ -2263,13 +2293,21 @@ class VoiceController:
         if act == IntentAction.PLAY_YOUTUBE:
             query = (intent.query or "kpop").strip()
             direct_video = youtube_video_from_url(query)
+            playlist = youtube_playlist_from_url(query) if direct_video is None else None
             if direct_video:
                 query = direct_video["url"]
             disp_query = intent.display_query or ("K-POP 뮤직비디오" if query == "kpop" else f"{query} 뮤직비디오")
             if direct_video:
                 disp_query = "YouTube 링크"
+            elif playlist:
+                disp_query = "YouTube 플레이리스트"
             if dry_run:
-                dry_message = "유튜브 링크 바로 재생 확인(dry-run)" if direct_video else f"유튜브 '{disp_query}' 재생 확인(dry-run)"
+                if direct_video:
+                    dry_message = "유튜브 링크 바로 재생 확인(dry-run)"
+                elif playlist:
+                    dry_message = "유튜브 플레이리스트 연속 재생 확인(dry-run)"
+                else:
+                    dry_message = f"유튜브 '{disp_query}' 재생 확인(dry-run)"
                 return ExecutionResult(
                     ok=True,
                     action=act,
@@ -2289,32 +2327,29 @@ class VoiceController:
                     return self._play_direct_youtube_video(intent, direct_video, t0)
                 return self._play_direct_youtube_lms(intent, direct_video, t0)
 
-            self.youtube_lms_active = False
-            self._youtube_lms_generation += 1
-
-            # Pause LMS playback so audio does not clash
-            try:
-                pid = self.lms.resolve_player_id(self.player_name)
-                self.lms.pause(pid, 1)
-            except Exception:
-                pass
-
-            # Route YouTube/browser audio through external USB DAC if present
-            self.route_youtube_to_dac_if_available()
+            if playlist:
+                videos = fetch_youtube_playlist(playlist["playlist_id"])
+                if not videos:
+                    return ExecutionResult(
+                        ok=False,
+                        action=act,
+                        message="유튜브 플레이리스트를 불러오지 못했습니다. 링크를 확인해주세요.",
+                        intent=intent.to_dict(),
+                        latency_ms=round((time.monotonic() - t0) * 1000.0, 1),
+                    )
+                self._start_display_youtube_queue(videos, playlist["url"], disp_query)
+                message = f"유튜브 플레이리스트 {len(videos)}곡 연속 재생을 시작합니다."
+                return ExecutionResult(
+                    ok=True,
+                    action=act,
+                    message=message,
+                    intent=intent.to_dict(),
+                    details={"youtube": self.youtube.to_dict()},
+                    latency_ms=round((time.monotonic() - t0) * 1000.0, 1),
+                )
 
             videos = search_youtube_videos(query, lms_client=self.lms, player_id=self.player_name)
-            self.youtube.load_queue(videos, query=query, start_index=0)
-            self._wake_display(30.0)
-
-            # Broadcast to display kiosk via SSE
-            self.events.publish({
-                "type": "youtube_play",
-                "query": query,
-                "display_query": disp_query,
-                "videos": videos,
-                "index": 0,
-                "ts": time.time(),
-            })
+            self._start_display_youtube_queue(videos, query, disp_query)
 
             cur = self.youtube.current_video()
             cur_title = cur.get("title", "") if cur else disp_query
@@ -3190,9 +3225,11 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
                     res = controller.handle_youtube_intent(intent, dry_run=True)
                 else:
                     video = youtube_video_from_url(url) or {}
-                    if mode == "audio":
+                    if mode == "audio" and video:
                         res = controller._play_direct_youtube_lms(intent, video, t0)
                     else:
+                        # Playlist-only URLs (and any URL without a video id) are
+                        # resolved by handle_youtube_intent into a display queue.
                         res = controller.handle_youtube_intent(intent)
                 self._send_json(200 if res.ok else 422, res.to_dict())
                 return

@@ -137,6 +137,8 @@ def format_command_ack(intent: VoiceIntent, is_dac_mode: bool = False) -> str | 
     if act == IntentAction.PLAY_YOUTUBE:
         target = intent.display_query or intent.query or "K-POP 뮤직비디오"
         if intent.provider == "youtube-url":
+            if "/playlist?" in (intent.query or ""):
+                return "네, 유튜브 플레이리스트를 연속 재생할게요."
             return "네, 유튜브 링크를 로컬에서 재생할게요."
         if intent.query in ("kpop", "girlgroup", "boygroup", "classic"):
             return f"네, {target} 연속 재생을 시작할게요."
