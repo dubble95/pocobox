@@ -11,5 +11,4 @@
 
 ## 2026-12-10 후속 실험
 
-- TODO-2026-12-10 (V19): PulseAudio 17.0-r7의 `pa_memexport_put()` assertion ABRT 원인 조사. 2026-12-10 00:23:18 UTC에 `memblock.c:1504`에서 크래시했고, 직후 클라이언트 autospawn 경합은 별도 수정(`634a83d`)으로 제거했지만 크래시 자체는 미해결이다. kiosk/Firefox·Squeezelite 재시작과의 연관성을 coredump 백트레이스와 재현으로 확인하고, upstream/Alpine의 기존 수정 여부를 먼저 조사한다. 임의 major 업그레이드나 PipeWire 전환은 하지 말고, 반복 재시작·내장 mic/speaker·USB DAC·YouTube/PA 경로 회귀와 전체 테스트를 통과하는 최소 수정만 채택한다.
 - TODO-2026-12-10 (V20): sherpa-onnx 2.0.4를 2.0.3 운영 컨테이너와 **격리 paired A/B**. 2026-12-09 정식 릴리스에 Supertonic NFKD 전처리와 reference-compatible chunking이 포함됐다. SenseVoice 2024-07-17 INT8 모델·`lang=ko`는 고정하고, STT 전사/CER·의도·p50/p95가 회귀하지 않는지 먼저 확인한다. TTS는 full-width `！？`, emoji, `www.example.com`, `3.14`, `U.S.`, `e.g.`, 인용부호와 한국어/영어 문장에서 텍스트 전처리·첫 오디오 p50/p95·성공률·RSS를 비교한다. warmup 후 각 5쌍, 명확한 정확도 이득과 허용 가능한 지연/자원 결과가 없으면 2.0.3 유지. 운영 모델 교체·주요 의존성 업그레이드 금지, 실험 이미지/임시 모델은 종료 시 정리한다.
