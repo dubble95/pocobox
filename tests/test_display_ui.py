@@ -68,6 +68,44 @@ class DisplayUITests(unittest.TestCase):
         self.assertIn(r".replace(/\n+/g", js)
         _check_js_syntax(js)
 
+    def test_dashboard_now_playing_progress_uses_lms_position(self) -> None:
+        self.assertIn('id="npProgress"', DASHBOARD_HTML)
+        self.assertIn('id="npTime"', DASHBOARD_HTML)
+        self.assertIn("updateNowPlayingProgress(np);", DASHBOARD_HTML)
+        if not os.path.exists(_JSC_PATH):
+            self.skipTest("JavaScriptCore unavailable")
+        js = _extract_script(DASHBOARD_HTML)
+        progress_js = js[js.index("  function formatPlaybackTime"):js.index("  async function pollMetrics")]
+        stubs = """
+var elements = {
+  npProgress: {attrs:{}, setAttribute:function(name,value){this.attrs[name]=value;}},
+  npTime: {textContent:""}
+};
+var document = {getElementById:function(id){return elements[id];}};
+"""
+        with tempfile.NamedTemporaryFile(suffix=".js", mode="w", encoding="utf-8", delete=False) as tf:
+            tf.write(stubs + progress_js)
+            src_path = tf.name
+        try:
+            checker = f"""
+load({json.dumps(src_path)});
+updateNowPlayingProgress({{time:90,duration:180}});
+var halfway = {{time:elements.npTime.textContent,value:elements.npProgress.value,max:elements.npProgress.max,aria:elements.npProgress.attrs["aria-valuetext"]}};
+updateNowPlayingProgress({{time:240,duration:180}});
+var ended = {{time:elements.npTime.textContent,value:elements.npProgress.value,max:elements.npProgress.max}};
+updateNowPlayingProgress({{time:12,duration:0}});
+var unknown = {{time:elements.npTime.textContent,value:elements.npProgress.value,max:elements.npProgress.max}};
+print(JSON.stringify({{halfway:halfway,ended:ended,unknown:unknown}}));
+"""
+            res = subprocess.run([_JSC_PATH, "-e", checker], capture_output=True, text=True, check=False)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            result = json.loads(res.stdout.strip().splitlines()[-1])
+        finally:
+            os.unlink(src_path)
+        self.assertEqual(result["halfway"], {"time": "1:30 / 3:00 · 50%", "value": 90, "max": 180, "aria": "1:30 / 3:00 · 50%"})
+        self.assertEqual(result["ended"], {"time": "3:00 / 3:00 · 100%", "value": 180, "max": 180})
+        self.assertEqual(result["unknown"], {"time": "0:12 / --:--", "value": 0, "max": 100})
+
     def test_dashboard_slow_polling_pauses_only_while_hidden(self) -> None:
         if not os.path.exists(_JSC_PATH):
             self.skipTest("JavaScriptCore unavailable")

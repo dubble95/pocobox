@@ -75,6 +75,12 @@ DASHBOARD_HTML = r"""<!doctype html>
   .np-art { width: 76px; height: 76px; border-radius: 12px; object-fit: cover; background: #1e293b; flex-shrink: 0; }
   .np-title { font-size: 18px; font-weight: 800; }
   .np-sub { font-size: 13px; color: var(--muted); margin-top: 3px; }
+  .np-progress-row { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+  .np-progress { flex: 1; min-width: 80px; height: 9px; border: 0; border-radius: 999px; overflow: hidden; accent-color: var(--accent); }
+  .np-progress::-webkit-progress-bar { background: #1e293b; border-radius: 999px; }
+  .np-progress::-webkit-progress-value { background: linear-gradient(90deg, #22c55e, #38bdf8); border-radius: 999px; transition: width 0.2s linear; }
+  .np-progress::-moz-progress-bar { background: linear-gradient(90deg, #22c55e, #38bdf8); border-radius: 999px; }
+  .np-time { flex-shrink: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
   .logs {
     height: 240px; overflow-y: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 12.5px; line-height: 1.5; background: #090d16;
@@ -177,6 +183,10 @@ DASHBOARD_HTML = r"""<!doctype html>
           <div id="npArtist" class="np-sub">-</div>
           <div id="npStatus" class="np-sub">stop · VOL 0%</div>
         </div>
+      </div>
+      <div class="np-progress-row">
+        <progress id="npProgress" class="np-progress" max="100" value="0" aria-label="현재 곡 재생 진행률">0%</progress>
+        <span id="npTime" class="np-time">0:00 / --:--</span>
       </div>
       <div class="row">
         <button onclick="ctrl('prev')">⏮ 이전</button>
@@ -385,6 +395,30 @@ DASHBOARD_HTML = r"""<!doctype html>
     chip.style.color = (!charging && !full && cap <= 20) ? "var(--warn)" : "";
   }
 
+  function formatPlaybackTime(seconds) {
+    const total = Math.max(0, Math.floor(Number(seconds) || 0));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const secs = String(total % 60).padStart(2, "0");
+    return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
+  }
+
+  function updateNowPlayingProgress(np) {
+    const duration = Math.max(0, Number(np.duration) || 0);
+    const elapsed = Math.max(0, Number(np.time) || 0);
+    const position = duration > 0 ? Math.min(elapsed, duration) : elapsed;
+    const percent = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
+    const progress = document.getElementById("npProgress");
+    const timeLabel = duration > 0
+      ? `${formatPlaybackTime(position)} / ${formatPlaybackTime(duration)} · ${Math.round(percent)}%`
+      : `${formatPlaybackTime(position)} / --:--`;
+    progress.max = duration > 0 ? duration : 100;
+    progress.value = duration > 0 ? position : 0;
+    progress.textContent = Math.round(percent) + "%";
+    progress.setAttribute("aria-valuetext", timeLabel);
+    document.getElementById("npTime").textContent = timeLabel;
+  }
+
   async function pollMetrics() {
     try {
       const r = await fetch("/display/state", {cache: "no-store"});
@@ -457,6 +491,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       const volLabel = isDacFixed ? "DAC 100% (고정)" : ("VOL " + (np.volume ?? 0) + "%");
       const modeLabel = isYt ? (np.mode === "play" ? "YouTube 재생 중" : "YouTube 일시정지") : (np.mode || "stop");
       document.getElementById("npStatus").textContent = modeLabel + " · " + volLabel;
+      updateNowPlayingProgress(np);
       const artKey = (np.title || "") + "|" + (np.coverid || "") + "|" + (np.artwork_url || "");
       if (np.title && artKey !== lastArtKey) {
         lastArtKey = artKey;
