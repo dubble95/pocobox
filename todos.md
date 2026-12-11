@@ -7,7 +7,6 @@
 
 ## 2026-12-11 후속 실험
 
-- TODO-2026-12-11 (D12): Alpine `dbus` 1.16.6-r0 보안 패치를 **postmarketOS systemd 저장소 핀(`99991.16.2-r1`)과 공존 가능한지 확인한 뒤** 적용. 2026-12-10 Alpine v3.24 main에 CVE-2026-143951/143952 수정본이 올라왔지만 기기는 postmarketOS 저장소 우선순위로 인해 미적용 상태다. 저장소 우선순위 변경 전후로 `systemd`·mDNS·greetd·`pocobox-pulseaudio`·`/health`·`/ready`·`pocobox-squeezelite` 복구를 검증하고, 실패 시 기존 `99991.16.2-r1`로 롤백한다. `apk --simulate`로 영향 범위를 먼저 확인하고, 의존성 충돌이 있으면 **중단**한다.
 - TODO-2026-12-11 (V22): sherpa-onnx **다음 릴리스(2.0.5 이상)**가 나오면 ① Supertonic 비유한 duration/파형 길이 가드(PR #4258)와 ② FireRedVAD(PR #4467)를 격리 컨테이너로 paired A/B한다. 현재 운영 2.0.4에는 미포함이며, STT/TTS 회귀·지연·RSS를 측정해 Supertonic 가드만 효과가 있으면 그것만, FireRedVAD는 별도 VAD 실험으로 분리한다. SenseVoice 모델·언어·cpuset은 고정 유지.
 
 ## 2026-12-09 후속 실험
