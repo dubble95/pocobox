@@ -2,6 +2,10 @@
 
 PocoBox의 완료된 작업 기록입니다.
 
+## 2026-12-11
+
+- [x] [완료 2026-12-11] 유튜브가 앞부분만 재생되고 넘어가던 원인 규명·수정 — 실기기 kiosk(127.0.0.1)와 두 번째 `/display` 브라우저(Mac Electron)의 요청을 구분해 추적했다. kiosk만 격리하면 영상 6개가 각각 214/196/194/221/198/234초로 끝까지 재생됐고, 두 번째 클라이언트를 붙이면 그 브라우저의 MSE 코덱 실패(`audio/mp4`+`opus`, `audio/webm`+`opus` 미지원)가 `requestYtAudioFallback`으로 이어져 **전역 LMS 오디오 폴백을 유발하고 kiosk 영상을 중단**시켰다(`video-play-rejected AbortError`). (1) 보조 뷰어는 IFrame 플레이어만 사용하고 오디오 폴백·자동 다음곡·재생 상태 sync·stall watchdog을 kiosk로 제한했으며, 실패 시 자동 재시도를 차단(`ytViewerBlocked`)해 동일 오류 무한 반복도 제거했다. (2) kiosk는 오류 시 즉시 건너뛰지 않고 새 스트림으로 1회 재시도(현재 위치에서 재개)한다. (3) googlevideo가 URL을 거부하면 캐시를 삭제할 때 해당 yt-dlp `player_client`도 기록해 다음 resolve가 `android_sdkless`→`ios_producer`→기본으로 교체하도록 했고, 23:50에 두 트랙 모두 403이던 `INLFlN-PZq4`도 206 정상 재생을 확인했다. (4) 영상 avc1과 같은 MP4 계열이 되도록 AAC(m4a) 오디오를 우선 선택하고, 프록시 `Content-Type`을 실제 컨테이너 MIME으로 낸다. (5) MSE 버퍼를 재생 위치+45초로 제한해 긴 영상의 quota 초과를 막고, append 실패를 성공으로 삼키던 코드를 제거했으며 이전 영상의 pump 오류가 새 영상을 실패시키지 않도록 seq를 무효화했다. 신규 회귀 3건을 포함한 전체 302건 OK(skip 3, rule parser <5ms 타이밍 테스트는 미수정 baseline에서도 간헐 실패함을 확인), 커밋 `c4f0a3b`·`11ce58e` push·배포 후 UI 224에서 kiosk가 214초 전곡 재생→다음 곡 자동 진행, 보조 뷰어 연결 상태에서 폴백·오류 반복 0건을 확인했다.
+
 ## 2026-12-10
 
 - [x] [완료 2026-12-10] 유튜브 오디오 폴백 후 영상 복구 불가 수정 — 폴백이 반복되던 두 번째 원인을 규명했다. `resolve_youtube_media`는 resolve 성공 시점에 URL을 3시간 캐시하지만, 그 URL이 googlevideo fetch 단계에서 403으로 거부될 수 있고 캐시는 계속 오염된 URL을 제공해 재시도마다 LMS 오디오 폴백으로 떨어졌다(데몬 재시작 전까지 복구 불가). `/youtube/media` 프록시가 googlevideo 거부(HTTP 403 등) 시 해당 video id의 캐시 엔트리를 즉시 삭제(`evict_youtube_media_cache`)해 다음 `/youtube/stream`이 새 URL을 resolve하도록 했다. 폴백 후 재호출 시 `_start_display_youtube_queue`가 LMS 상태를 정리하고 `youtube_play`를 재브로드캐스트하는 경로도 실기기로 확인했고, 신규 회귀 테스트 2건을 포함한 전체 오프라인 299건 OK(skip 3), 커밋 `deb000c` push·배포 후 UI 219에서 `/youtube/stream` 200·`/youtube/media` 206·`pocobox-voice` active를 확인했다.
