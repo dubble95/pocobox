@@ -4,6 +4,8 @@ PocoBox의 완료된 작업 기록입니다.
 
 ## 2026-12-11
 
+- [x] [완료 2026-12-11] 전체 음성·오디오 파이프라인 일일 조사와 기준선 검증 — clean worktree `c69d9f8`에서 baseline/final 302건 OK(skip 3), 의도 169/169, 실기기 dry-run 100/100, 라이브 E2E 3/3를 확인했다. `/health`·`/ready`와 STT/LMS 연결, direct ALSA USB DAC, 내장 마이크, VISEXPORT, kiosk 관련 서비스가 정상이며 failed unit 0건이다. LMS 9.2.0 신규 이미지, sherpa-onnx 미출시 FireRedVAD/Supertonic 가드, Alpine dbus 보안 패치(저장소 핀 충돌), Firefox ESR 153.9 백포트 부재를 확인했다. 상세 내용은 `docs/reports/pipeline-research-2026-12-11.md`에 기록했다.
+
 - [x] [완료 2026-12-11] 유튜브 재생에서 YouTube IFrame(임베드) 플레이어를 완전 제거 — 임베드 재생이 거부되는 영상들이 많아 IFrame은 사실상 사문화된 경로였고, 임베드 인증 오류는 네트워크 오류와 구분되지 않아 큐가 깨지는 원인이었다. 디스플레이 UI에서 `iframe_api` 스크립트 로딩, `YT.Player` 생성, `onYtReady/onYtStateChange/onYtError` 핸들러, `#ytPlayer` 컨테이너·CSS, iframe 전용 음량/재생/토글/덕킹 분기를 모두 삭제해 **모든 클라이언트가 yt-dlp로 해석한 MSE 스트림만 사용**한다. 스트림 해석 실패(`stream-info-missing`)는 IFrame로 넘어가지 않고 기존 오류 처리(키오스크: 새 스트림 1회 재시도 후 오디오 폴백 / 보조 뷰어: 로컬 안내만)로 직행한다. 보조 뷰어는 여전히 키오스크의 백엔드·큐·재생 상태를 바꿀 수 없다. 전체 302건 OK(skip 3), 커밋 `66e4c9a` push·배포 후 UI 226에서 실제 재생 확인 — 키오스크가 밤편지(283초)를 254초까지 끊김 없이 재생하고 보조 뷰어는 "이 브라우저에서는 재생할 수 없습니다 / 키오스크 재생은 계속됩니다" 안내만 표시(전역 폴백 요청 0건, iframe 스크립트 미로드).
 
 
