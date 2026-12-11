@@ -4,6 +4,9 @@ PocoBox의 완료된 작업 기록입니다.
 
 ## 2026-12-11
 
+- [x] [완료 2026-12-11] 유튜브 재생에서 YouTube IFrame(임베드) 플레이어를 완전 제거 — 임베드 재생이 거부되는 영상들이 많아 IFrame은 사실상 사문화된 경로였고, 임베드 인증 오류는 네트워크 오류와 구분되지 않아 큐가 깨지는 원인이었다. 디스플레이 UI에서 `iframe_api` 스크립트 로딩, `YT.Player` 생성, `onYtReady/onYtStateChange/onYtError` 핸들러, `#ytPlayer` 컨테이너·CSS, iframe 전용 음량/재생/토글/덕킹 분기를 모두 삭제해 **모든 클라이언트가 yt-dlp로 해석한 MSE 스트림만 사용**한다. 스트림 해석 실패(`stream-info-missing`)는 IFrame로 넘어가지 않고 기존 오류 처리(키오스크: 새 스트림 1회 재시도 후 오디오 폴백 / 보조 뷰어: 로컬 안내만)로 직행한다. 보조 뷰어는 여전히 키오스크의 백엔드·큐·재생 상태를 바꿀 수 없다. 전체 302건 OK(skip 3), 커밋 `66e4c9a` push·배포 후 UI 226에서 실제 재생 확인 — 키오스크가 밤편지(283초)를 254초까지 끊김 없이 재생하고 보조 뷰어는 "이 브라우저에서는 재생할 수 없습니다 / 키오스크 재생은 계속됩니다" 안내만 표시(전역 폴백 요청 0건, iframe 스크립트 미로드).
+
+
 - [x] [완료 2026-12-11] 유튜브가 앞부분만 재생되고 넘어가던 원인 규명·수정 — 실기기 kiosk(127.0.0.1)와 두 번째 `/display` 브라우저(Mac Electron)의 요청을 구분해 추적했다. kiosk만 격리하면 영상 6개가 각각 214/196/194/221/198/234초로 끝까지 재생됐고, 두 번째 클라이언트를 붙이면 그 브라우저의 MSE 코덱 실패(`audio/mp4`+`opus`, `audio/webm`+`opus` 미지원)가 `requestYtAudioFallback`으로 이어져 **전역 LMS 오디오 폴백을 유발하고 kiosk 영상을 중단**시켰다(`video-play-rejected AbortError`). (1) 보조 뷰어는 IFrame 플레이어만 사용하고 오디오 폴백·자동 다음곡·재생 상태 sync·stall watchdog을 kiosk로 제한했으며, 실패 시 자동 재시도를 차단(`ytViewerBlocked`)해 동일 오류 무한 반복도 제거했다. (2) kiosk는 오류 시 즉시 건너뛰지 않고 새 스트림으로 1회 재시도(현재 위치에서 재개)한다. (3) googlevideo가 URL을 거부하면 캐시를 삭제할 때 해당 yt-dlp `player_client`도 기록해 다음 resolve가 `android_sdkless`→`ios_producer`→기본으로 교체하도록 했고, 23:50에 두 트랙 모두 403이던 `INLFlN-PZq4`도 206 정상 재생을 확인했다. (4) 영상 avc1과 같은 MP4 계열이 되도록 AAC(m4a) 오디오를 우선 선택하고, 프록시 `Content-Type`을 실제 컨테이너 MIME으로 낸다. (5) MSE 버퍼를 재생 위치+45초로 제한해 긴 영상의 quota 초과를 막고, append 실패를 성공으로 삼키던 코드를 제거했으며 이전 영상의 pump 오류가 새 영상을 실패시키지 않도록 seq를 무효화했다. 신규 회귀 3건을 포함한 전체 302건 OK(skip 3, rule parser <5ms 타이밍 테스트는 미수정 baseline에서도 간헐 실패함을 확인), 커밋 `c4f0a3b`·`11ce58e` push·배포 후 UI 224에서 kiosk가 214초 전곡 재생→다음 곡 자동 진행, 보조 뷰어 연결 상태에서 폴백·오류 반복 0건을 확인했다.
 
 ## 2026-12-10
