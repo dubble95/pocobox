@@ -32,6 +32,7 @@ from voice_control.youtube import (  # noqa: E402
     KPOP_MV_CATALOG,
     YouTubePlaybackManager,
     _pick_youtube_formats,
+    evict_youtube_media_cache,
     resolve_youtube_media,
     extract_video_id_from_url_or_thumb,
     extract_youtube_url,
@@ -659,6 +660,45 @@ class TestDaemonYouTubeEndpointsAndState(unittest.TestCase):
 
         self.assertEqual(out, "ok")
         self.assertIn("player_client=tv", " ".join(mock_run.call_args.args[0]))
+
+    def test_pick_youtube_formats_prefers_aac_over_opus(self) -> None:
+        _, _, audio = _pick_youtube_formats([
+            {"protocol": "https", "url": "u251", "ext": "webm", "acodec": "opus", "vcodec": "none", "abr": 160},
+            {"protocol": "https", "url": "u140", "ext": "m4a", "acodec": "mp4a.40.2", "vcodec": "none", "abr": 129},
+            {"protocol": "https", "url": "u136", "ext": "mp4", "acodec": "none", "vcodec": "avc1.4D401F", "height": 720},
+        ])
+        self.assertEqual(audio["url"], "u140")
+
+    def test_resolve_rotates_player_client_after_stream_rejection(self) -> None:
+        payload = {
+            "title": "T",
+            "formats": [
+                {"protocol": "https", "url": "a", "ext": "m4a", "acodec": "mp4a.40.2", "vcodec": "none", "abr": 129},
+                {"protocol": "https", "url": "v", "ext": "mp4", "acodec": "none", "vcodec": "avc1.4D401F", "height": 720},
+            ],
+        }
+        calls: list[list[str]] = []
+
+        def fake_extract(args, timeout=None):
+            calls.append(args)
+            return json.dumps(payload)
+
+        with mock.patch.dict(os.environ, {"YOUTUBE_YTDLP_BINARY": "/fake/yt-dlp"}), \
+             mock.patch("voice_control.youtube.run_youtube_extractor", side_effect=fake_extract), \
+             mock.patch.dict(voice_control.youtube._YOUTUBE_MEDIA_CACHE, {}, clear=True), \
+             mock.patch.dict(voice_control.youtube._YOUTUBE_BAD_CLIENTS, {}, clear=True):
+            first = resolve_youtube_media("BqGTb4ZFAS8")
+            self.assertEqual(first["player_client"], "android_sdkless")
+            evict_youtube_media_cache("BqGTb4ZFAS8", first["player_client"])
+            second = resolve_youtube_media("BqGTb4ZFAS8")
+            self.assertEqual(second["player_client"], "ios_producer")
+            evict_youtube_media_cache("BqGTb4ZFAS8", second["player_client"])
+            third = resolve_youtube_media("BqGTb4ZFAS8")
+            self.assertEqual(third["player_client"], "default")
+
+        self.assertIn("player_client=android_sdkless", " ".join(calls[0]))
+        self.assertIn("player_client=ios_producer", " ".join(calls[1]))
+        self.assertNotIn("--extractor-args", calls[2])
 
     def test_resolve_youtube_media_parses_and_caches(self) -> None:
         payload = {

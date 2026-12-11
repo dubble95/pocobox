@@ -715,6 +715,22 @@ def run_youtube_extractor(args: list[str], timeout: float | None = None) -> str:
 
 _YOUTUBE_MEDIA_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _YOUTUBE_MEDIA_TTL_SEC = 3.0 * 3600.0
+# Player clients whose URLs googlevideo already rejected for a given video.
+# Resolve still succeeds with those clients, so without rotation a retry would
+# just fetch another equally unusable URL from the same client.
+_YOUTUBE_BAD_CLIENTS: dict[str, set[str]] = {}
+
+
+def _player_client_candidates(skipped: set[str]) -> list[str]:
+    override = os.environ.get("YOUTUBE_PLAYER_CLIENT", "").strip()
+    clients = [override] if override and override != "default" else []
+    clients.extend(_YOUTUBE_PLAYER_CLIENT_FALLBACKS)
+    clients.append("")  # empty string = yt-dlp's own default client
+    ordered: list[str] = []
+    for client in clients:
+        if client not in ordered and client not in skipped:
+            ordered.append(client)
+    return ordered
 
 
 def _pick_youtube_formats(
@@ -735,7 +751,11 @@ def _pick_youtube_formats(
         for f in https
         if f.get("acodec") not in (None, "none") and f.get("vcodec") in (None, "none")
     ]
-    audio = max(audio_candidates, key=lambda f: f.get("abr") or 0) if audio_candidates else None
+    # Prefer AAC/m4a so the audio track shares the MP4 container family with
+    # the avc1 video track; Opus/WebM audio is rejected by some MSE clients.
+    aac_candidates = [f for f in audio_candidates if str(f.get("acodec", "")).startswith("mp4a")]
+    pool = aac_candidates or audio_candidates
+    audio = max(pool, key=lambda f: f.get("abr") or 0) if pool else None
     video_candidates = [
         f
         for f in https
@@ -778,12 +798,22 @@ def resolve_youtube_media(video_id: str) -> dict[str, Any] | None:
     cached = _YOUTUBE_MEDIA_CACHE.get(video_id)
     if cached and cached[0] > now:
         return dict(cached[1])
-    try:
-        payload = json.loads(
-            run_youtube_extractor(["-J", "--no-warnings", "--no-playlist", f"https://www.youtube.com/watch?v={video_id}"])
-        )
-    except Exception as exc:
-        log.warning("YouTube stream resolution failed for %s: %s", video_id, exc)
+    skipped = _YOUTUBE_BAD_CLIENTS.get(video_id, set())
+    payload: dict[str, Any] | None = None
+    used_client = ""
+    last_error: Exception | None = None
+    for client in _player_client_candidates(skipped) or _player_client_candidates(set()):
+        args = ["-J", "--no-warnings", "--no-playlist", f"https://www.youtube.com/watch?v={video_id}"]
+        if client:
+            args = ["--extractor-args", f"youtube:player_client={client}", *args]
+        try:
+            payload = json.loads(run_youtube_extractor(args))
+            used_client = client
+            break
+        except Exception as exc:
+            last_error = exc
+    if payload is None:
+        log.warning("YouTube stream resolution failed for %s: %s", video_id, last_error)
         return None
     formats = payload.get("formats") or []
     muxed, video_fmt, audio_fmt = _pick_youtube_formats(formats)
@@ -791,6 +821,7 @@ def resolve_youtube_media(video_id: str) -> dict[str, Any] | None:
         "title": str(payload.get("title") or "YouTube 동영상"),
         "artist": str(payload.get("uploader") or payload.get("channel") or ""),
         "duration": payload.get("duration") or 0,
+        "player_client": used_client or "default",
     }
     if muxed is not None:
         media["muxed_url"] = muxed["url"]
@@ -815,14 +846,20 @@ def resolve_youtube_media(video_id: str) -> dict[str, Any] | None:
     return dict(media)
 
 
-def evict_youtube_media_cache(video_id: str) -> None:
+def evict_youtube_media_cache(video_id: str, rejected_client: str | None = None) -> None:
     """Drop the cached stream URLs for a video so the next resolve is fresh.
 
     googlevideo URLs that resolve successfully can still be rejected (HTTP 403)
     at fetch time; without eviction the poisoned entry would keep being served
     for hours and YouTube video playback would never recover from the fallback.
+    The rejected player client is remembered so the retry rotates to another
+    client instead of minting the same unusable URL again.
     """
-    _YOUTUBE_MEDIA_CACHE.pop(str(video_id or "").strip(), None)
+    vid = str(video_id or "").strip()
+    _YOUTUBE_MEDIA_CACHE.pop(vid, None)
+    if vid and rejected_client is not None:
+        client = "" if rejected_client == "default" else rejected_client
+        _YOUTUBE_BAD_CLIENTS.setdefault(vid, set()).add(client)
 
 
 def _flat_playlist_entries(

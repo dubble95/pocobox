@@ -816,6 +816,8 @@ DISPLAY_HTML = r"""<!doctype html>
   let ytMediaStartedOnce = false;
   let ytPendingPumps = 0;
   let ytMediaSeq = 0;
+  let ytMediaRetryId = "";
+  let ytResumeAtSec = 0;
 
   function loadYouTubeIframeApi() {
     if (window.YT && window.YT.Player) {
@@ -857,6 +859,7 @@ DISPLAY_HTML = r"""<!doctype html>
   function destroyYtVideoEl() {
     clearInterval(ytProgressTimer);
     ytProgressTimer = null;
+    ytMediaSeq += 1;  // invalidate any in-flight MSE pumps from the old element
     if (ytVideoEl) {
       try {
         ytVideoEl.pause();
@@ -874,9 +877,9 @@ DISPLAY_HTML = r"""<!doctype html>
     if (playerEl) playerEl.style.display = "";
   }
 
-  async function fetchYtStreamInfo(cur) {
+  async function fetchYtStreamInfo(cur, forceRefresh) {
     if (!cur) return null;
-    if (cur.stream) return cur.stream;
+    if (cur.stream && !forceRefresh) return cur.stream;
     try {
       const r = await fetch("/youtube/stream", {
         method: "POST",
@@ -897,27 +900,45 @@ DISPLAY_HTML = r"""<!doctype html>
     return null;
   }
 
-  function pumpMseBuffer(url, sourceBuffer) {
+  function pumpMseBuffer(url, sourceBuffer, isStale) {
+    // Keep only a bounded window buffered: appending a whole 720p file at once
+    // exhausts the MSE quota on long videos and silently truncated playback.
+    const MAX_BUFFER_AHEAD_SEC = 45;
+    const waitForBufferRoom = () => {
+      if (isStale && isStale()) return Promise.resolve();
+      const end = bufferedEnd(sourceBuffer);
+      if (end < 0 || !ytVideoEl) return Promise.resolve();
+      if (end - ytVideoEl.currentTime <= MAX_BUFFER_AHEAD_SEC) return Promise.resolve();
+      return new Promise(resolve => setTimeout(resolve, 1000)).then(waitForBufferRoom);
+    };
+    const appendChunk = (chunk) => new Promise((resolve, reject) => {
+      const cleanup = () => {
+        sourceBuffer.removeEventListener("updateend", onEnd);
+        sourceBuffer.removeEventListener("error", onErr);
+      };
+      const onEnd = () => { cleanup(); resolve(); };
+      const onErr = () => { cleanup(); reject(new Error("append failed")); };
+      sourceBuffer.addEventListener("updateend", onEnd);
+      sourceBuffer.addEventListener("error", onErr);
+      try {
+        sourceBuffer.appendBuffer(chunk);
+      } catch (err) {
+        cleanup();
+        reject(err instanceof Error ? err : new Error("append threw"));
+      }
+    });
     return fetch(url, { headers: { "Range": "bytes=0-" } }).then(resp => {
       if (!resp.ok || !resp.body) throw new Error("media fetch " + resp.status);
       const reader = resp.body.getReader();
       const pumpChunk = (chunk) => {
-        if (!chunk) return Promise.resolve();
-        return new Promise((resolve, reject) => {
-          const onEnd = () => {
-            sourceBuffer.removeEventListener("updateend", onEnd);
-            sourceBuffer.removeEventListener("error", onErr);
-            resolve();
-          };
-          const onErr = () => {
-            sourceBuffer.removeEventListener("updateend", onEnd);
-            sourceBuffer.removeEventListener("error", onErr);
-            reject(new Error("append failed"));
-          };
-          sourceBuffer.addEventListener("updateend", onEnd);
-          sourceBuffer.addEventListener("error", onErr);
-          try { sourceBuffer.appendBuffer(chunk); } catch (_) { onEnd(); }
-        }).then(() => reader.read()).then(r => pumpChunk(r.done ? null : r.value));
+        if (!chunk || (isStale && isStale())) return Promise.resolve();
+        return waitForBufferRoom()
+          .then(() => {
+            if (isStale && isStale()) return;
+            return appendChunk(chunk);
+          })
+          .then(() => reader.read())
+          .then(r => pumpChunk(r.done ? null : r.value));
       };
       return reader.read().then(r => pumpChunk(r.done ? null : r.value));
     });
@@ -944,25 +965,29 @@ DISPLAY_HTML = r"""<!doctype html>
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "ensure_dac" })
       }).catch(() => {});
-      notifyYtControl("sync", {
-        active: true,
-        playing: true,
-        index: ytIndex,
-        volume: ytVolume,
-        query: cur.url || ("https://www.youtube.com/watch?v=" + cur.id),
-        videos: ytQueue
-      });
+      if (IS_KIOSK) {
+        notifyYtControl("sync", {
+          active: true,
+          playing: true,
+          index: ytIndex,
+          volume: ytVolume,
+          query: cur.url || ("https://www.youtube.com/watch?v=" + cur.id),
+          videos: ytQueue
+        });
+      }
       const playBtn = document.getElementById("ytPlayBtn");
       if (playBtn) playBtn.textContent = "⏸";
       updateYtUi();
     });
     v.addEventListener("pause", () => {
-      notifyYtControl("sync", { active: true, playing: false, index: ytIndex });
+      if (IS_KIOSK) notifyYtControl("sync", { active: true, playing: false, index: ytIndex });
       const playBtn = document.getElementById("ytPlayBtn");
       if (playBtn) playBtn.textContent = "▶";
     });
     v.addEventListener("ended", () => {
-      if (ytActive) ytNext(null, true);
+      // Only the kiosk advances the shared queue; a second open display would
+      // otherwise skip an extra video at every track boundary.
+      if (ytActive && IS_KIOSK) ytNext(null, true);
     });
     v.addEventListener("error", () => {
       onYtMediaError();
@@ -1003,7 +1028,12 @@ DISPLAY_HTML = r"""<!doctype html>
     reportYtMediaIssue("progress", sig);
     // Watchdog: some engines never fire `ended` when MSE duration drifts past
     // the last buffered frame. Advance manually once all pumps are done.
-    if (!v.paused && state.rs < 3 && state.vb > 0 && v.currentTime >= state.vb - 0.6 && ytPendingPumps <= 0) {
+    // Use the shorter of the audio/video buffers: playback stalls at whichever
+    // track ends first, and only the kiosk may advance the shared queue.
+    const trackEnds = [state.vb, state.ab].filter(x => x > 0);
+    const bufferEnd = trackEnds.length ? Math.min(...trackEnds) : -1;
+    if (IS_KIOSK && !v.paused && !state.updating && state.rs < 3 && bufferEnd > 0
+        && v.currentTime >= bufferEnd - 0.6 && ytPendingPumps <= 0) {
       reportYtMediaIssue("stalled-at-end", sig);
       ytNext(null, true);
     }
@@ -1054,6 +1084,12 @@ DISPLAY_HTML = r"""<!doctype html>
         const maybeStart = () => {
           if (started) return;
           started = true;
+          if (ytResumeAtSec > 0) {
+            // Resume a mid-video retry at the same position instead of
+            // replaying from the beginning.
+            try { v.currentTime = ytResumeAtSec; } catch (_) {}
+            ytResumeAtSec = 0;
+          }
           v.play().catch((err) => reportYtMediaIssue("video-play-rejected", err && (err.name + ": " + err.message)));
         };
         const vidParam = "?vid=" + encodeURIComponent(cur.id) + "&kind=";
@@ -1061,12 +1097,14 @@ DISPLAY_HTML = r"""<!doctype html>
         ytPendingPumps = 0;
         const startPump = (kind, sourceBuffer, tag) => {
           ytPendingPumps += 1;
-          pumpMseBuffer("/youtube/media" + vidParam + kind, sourceBuffer).then(() => {
+          const isStale = () => seq !== ytMediaSeq;
+          pumpMseBuffer("/youtube/media" + vidParam + kind, sourceBuffer, isStale).then(() => {
             finishYtMediaPump(seq);
           }).catch((err) => {
-            reportYtMediaIssue("pump-" + tag, err && err.message);
+            if (isStale()) return;  // an old video's pump must not fail the new one
+            reportYtMediaIssue("pump-" + tag, err && (err.name ? err.name + ": " : "") + err.message);
             finishYtMediaPump(seq);
-            onYtMediaError();
+            onYtMediaError(err);
           });
         };
         if (canMuxed) {
@@ -1114,12 +1152,24 @@ DISPLAY_HTML = r"""<!doctype html>
   // YouTube, which made every video skip after a few seconds.
   async function startYtCurrent(cur, allowIframeFallback) {
     if (!cur) return;
+    ytMediaRetryId = "";
+    ytResumeAtSec = 0;
     showSubtitle("info", "YouTube", "영상을 불러오는 중...", cur.title || "", 2500);
-    const info = await fetchYtStreamInfo(cur);
+    let info = null;
+    try {
+      info = await fetchYtStreamInfo(cur);
+    } catch (err) {
+      reportYtMediaIssue("flow-resolve-error", (err && (err.name + ": " + err.message)) || String(err));
+    }
+    reportYtMediaIssue("progress", "flow cur=" + (cur && cur.id) + " idx=" + ytIndex + " active=" + ytActive + " info=" + Boolean(info) + " same=" + (ytQueue[ytIndex] === cur));
     if (!ytActive || ytQueue[ytIndex] !== cur) return;
     if (info) {
-      initYtVideoEl(cur);
-      loadYtMediaStream(cur);
+      try {
+        initYtVideoEl(cur);
+        loadYtMediaStream(cur);
+      } catch (err) {
+        reportYtMediaIssue("flow-video-setup", (err && (err.name + ": " + err.message)) || String(err));
+      }
       return;
     }
     reportYtMediaIssue("stream-info-missing", cur.id);
@@ -1128,8 +1178,16 @@ DISPLAY_HTML = r"""<!doctype html>
     }
   }
 
-  function onYtMediaError() {
+  function onYtMediaError(err) {
     if (!ytActive) return;
+    if (!IS_KIOSK) {
+      // A secondary viewer must never change the kiosk's backend or queue:
+      // its unsupported codecs used to force a global LMS audio fallback.
+      reportYtMediaIssue("viewer-media-error", err && err.message ? err.message : "media-error");
+      showSubtitle("info", "YouTube", "이 브라우저에서는 재생할 수 없습니다.", "키오스크 재생은 계속됩니다", 4000);
+      closeYouTube(null, false);
+      return;
+    }
     ytDirectErrorCount += 1;
     const mediaEl = ytVideoEl;
     const mediaState = mediaEl ? {
@@ -1141,6 +1199,25 @@ DISPLAY_HTML = r"""<!doctype html>
     } : null;
     reportYtMediaIssue("media-error", JSON.stringify(mediaState));
     const cur = ytQueue[ytIndex];
+    if (cur && ytMediaRetryId !== cur.id) {
+      // Transient googlevideo rejections (403 -> 502) are recoverable: the
+      // daemon evicted the poisoned URL, so resolve a fresh stream once
+      // instead of skipping the video or dropping to audio-only playback.
+      ytMediaRetryId = cur.id;
+      ytResumeAtSec = mediaEl && mediaEl.currentTime > 0.5 ? mediaEl.currentTime : 0;
+      reportYtMediaIssue("retry-fresh-stream", cur.id + " at " + ytResumeAtSec.toFixed(1) + "s");
+      setTimeout(() => {
+        if (ytActive && ytQueue[ytIndex] === cur) {
+          initYtVideoEl(cur);
+          fetchYtStreamInfo(cur, true).then(info => {
+            if (!ytActive || ytQueue[ytIndex] !== cur) return;
+            if (info) startYtMediaMse(cur, info);
+            else onYtMediaError();
+          }).catch(() => onYtMediaError());
+        }
+      }, 500);
+      return;
+    }
     if (!ytMediaStartedOnce || ytDirectErrorCount > 8) {
       showSubtitle("info", "YouTube", "영상 재생이 지원되지 않아 오디오로 전환합니다.", "LMS 오디오 재생", 2600);
       requestYtAudioFallback(cur);
@@ -1153,6 +1230,7 @@ DISPLAY_HTML = r"""<!doctype html>
   }
 
   async function requestYtAudioFallback(cur) {
+    if (!IS_KIOSK) return;  // only the kiosk may switch the shared backend
     const url = (cur && cur.url) || (cur ? "https://www.youtube.com/watch?v=" + cur.id : "");
     try {
       await fetch("/youtube/play", {
@@ -1213,7 +1291,7 @@ DISPLAY_HTML = r"""<!doctype html>
   function onYtStateChange(event) {
     const playBtn = document.getElementById("ytPlayBtn");
     if (event.data === (window.YT ? YT.PlayerState.ENDED : 0)) {
-      if (!ytActive) return;
+      if (!ytActive || !IS_KIOSK) return;
       // Continuous autoplay next video when current video ends (queue loops the mix)!
       ytNext(null, true);
     } else if (event.data === (window.YT ? YT.PlayerState.PLAYING : 1)) {
@@ -1236,6 +1314,11 @@ DISPLAY_HTML = r"""<!doctype html>
   }
 
   function onYtError(event) {
+    if (!IS_KIOSK) {
+      reportYtMediaIssue("viewer-iframe-error", String(event && event.data));
+      closeYouTube(null, false);
+      return;
+    }
     reportYtMediaIssue("iframe-error", JSON.stringify({
       code: event && typeof event.data === "number" ? event.data : null,
       id: (ytQueue[ytIndex] || {}).id || "",
@@ -1344,6 +1427,8 @@ DISPLAY_HTML = r"""<!doctype html>
   function ytGoTo(index, notify, icon) {
     if (ytQueue.length === 0) return;
     ytIndex = ((index % ytQueue.length) + ytQueue.length) % ytQueue.length;
+    ytMediaRetryId = "";
+    ytResumeAtSec = 0;
     const cur = ytQueue[ytIndex];
     if (cur) {
       startYtCurrent(cur);

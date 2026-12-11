@@ -191,6 +191,22 @@ print(JSON.stringify({{before:JSON.parse(before),duringVisible:JSON.parse(during
         self.assertIn('ytGoTo(ev.index, false', DISPLAY_HTML)
         self.assertIn('Math.min(15, ytVolume) : ytVolume', DISPLAY_HTML)
 
+    def test_youtube_mse_playback_is_kiosk_driven_and_bounded(self) -> None:
+        # Regression: a second open /display client used to force a global LMS
+        # audio fallback (and extra queue advances) when its own MSE failed,
+        # which cut kiosk videos off after a few seconds.
+        self.assertIn("if (!IS_KIOSK) return;  // only the kiosk may switch the shared backend", DISPLAY_HTML)
+        self.assertIn('reportYtMediaIssue("viewer-media-error"', DISPLAY_HTML)
+        self.assertIn("if (ytActive && IS_KIOSK) ytNext(null, true);", DISPLAY_HTML)
+        self.assertIn("if (!ytActive || !IS_KIOSK) return;", DISPLAY_HTML)
+        # Bounded MSE buffering keeps long 720p videos playable instead of
+        # silently dropping appends and ending the track early.
+        self.assertIn("MAX_BUFFER_AHEAD_SEC", DISPLAY_HTML)
+        self.assertIn("reject(err instanceof Error", DISPLAY_HTML)
+        self.assertIn('reportYtMediaIssue("retry-fresh-stream"', DISPLAY_HTML)
+        self.assertIn("fetchYtStreamInfo(cur, true)", DISPLAY_HTML)
+        self.assertIn("ytResumeAtSec", DISPLAY_HTML)
+
     def test_kiosk_touch_and_udev_rules(self) -> None:
         kiosk_sh = (REPO_ROOT / "infra" / "display" / "pocobox-kiosk-start.sh").read_text(encoding="utf-8")
         self.assertIn('user_pref("dom.w3c_touch_events.enabled", 1);', kiosk_sh)
