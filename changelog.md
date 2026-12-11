@@ -2,6 +2,10 @@
 
 PocoBox의 완료된 작업 기록입니다.
 
+## 2026-12-12
+
+- [x] [완료 2026-12-12] 음성 명령 확인 TTS 전 실행 지연 제거 — 최근 실기기 로그에서 STT는 약 0.2–0.7초였지만 "네, … 틀어드릴게요" 확인 음성이 끝날 때까지 실제 명령이 시작되지 않는 병목을 확인했다. `VoiceController._execute_intent_with_ack`가 실행 가능한 명령을 즉시 실행하고 확인 TTS는 실행 직후 내장 스피커로 출력하도록 변경했으며, ACK SSE event·실패 apology·dry-run 무음·명시적 볼륨 명령 보호는 유지했다. 실기기 동일 조건(실제 TTS + 2초 mock executor, 워밍업 후 5회)에서 명령 시작 p50은 **5,268.9ms → 2.1ms**, 배포 후 재측정은 **1.8ms**였고 전체 완료 p50은 **7,269.4ms → 7,225.9ms**로 회귀 없음을 확인했다. ACK/실행 병렬 후보는 전체 지연 개선이 14.4%로 사전 임계치 25%에 미달해 기각했다. 전체 오프라인 302건 OK(skip 3), 의도 169/169, 라이브 E2E 3/3, dry-run 100/100, 커밋 `70c627f` push·배포 및 UI 231 정상. 상세 분석은 `docs/reports/pipeline-research-2026-12-12-voice-response.md`에 기록했다.
+
 ## 2026-12-11
 
 - [x] [완료 2026-12-11] 전체 음성·오디오 파이프라인 일일 조사와 기준선 검증 — clean worktree `c69d9f8`에서 baseline/final 302건 OK(skip 3), 의도 169/169, 실기기 dry-run 100/100, 라이브 E2E 3/3를 확인했다. `/health`·`/ready`와 STT/LMS 연결, direct ALSA USB DAC, 내장 마이크, VISEXPORT, kiosk 관련 서비스가 정상이며 failed unit 0건이다. LMS 9.2.0 신규 이미지, sherpa-onnx 미출시 FireRedVAD/Supertonic 가드, Alpine dbus 보안 패치(저장소 핀 충돌), Firefox ESR 153.9 백포트 부재를 확인했다. 상세 내용은 `docs/reports/pipeline-research-2026-12-11.md`에 기록했다.
