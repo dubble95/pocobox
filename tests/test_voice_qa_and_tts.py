@@ -230,7 +230,7 @@ class TestVoiceQAAndTTS(unittest.TestCase):
         self.assertEqual(out.query, "Rachmaninoff Piano Concerto No. 2")
         self.assertEqual(format_command_ack(out), "네, 라흐마니노프 피아노 협주곡 2번 틀어드릴게요.")
 
-    def test_command_ack_speaks_before_execution_and_handles_failure_and_dry_run(self) -> None:
+    def test_command_ack_follows_execution_and_handles_failure_and_dry_run(self) -> None:
         with mock.patch.dict(os.environ, {"CONTINUOUS_LISTEN": "0", "VOICE_DUCK_ENABLED": "1", "VOICE_DUCK_VOLUME": "18"}):
             ctrl = VoiceController()
         fake_lms = _FakeLMS(mode="play", volume=80)
@@ -255,12 +255,12 @@ class TestVoiceQAAndTTS(unittest.TestCase):
         self.assertTrue(res.ok)
         self.assertTrue(res.details.get("ack_spoken"))
         self.assertEqual(res.details.get("ack_text"), "네, 차이코프스키 피아노협주곡 1번 틀어드릴게요.")
-        # Strictly speaks confirmation while ducked BEFORE executing TIDAL playback, then restores volume
+        # TIDAL playback starts before confirmation TTS; acknowledgement ducking then restores volume.
         self.assertEqual(
             timeline,
             [
+                ("execute_play", "Tchaikovsky Piano Concerto No. 1", 80, False),
                 ("speak", "네, 차이코프스키 피아노협주곡 1번 틀어드릴게요.", 18),
-                ("execute_play", "Tchaikovsky Piano Concerto No. 1", 18, False),
             ],
         )
         self.assertEqual(fake_lms.volume, 80)
@@ -274,7 +274,7 @@ class TestVoiceQAAndTTS(unittest.TestCase):
         self.assertEqual(dry.details.get("ack_text"), "네, 차이코프스키 피아노협주곡 1번 틀어드릴게요.")
         self.assertEqual(timeline, [("execute_play", "Tchaikovsky Piano Concerto No. 1", 80, True)])
 
-        # If execution fails after speaking ack, speak polite apology
+        # If execution fails before the ack, preserve the existing acknowledgement and apology.
         timeline.clear()
         fake_lms.tidal_search_and_play = lambda *a, **kw: {"ok": False}  # type: ignore[attr-defined]
         with mock.patch("voice_control.daemon.speak_text", side_effect=fake_speak):

@@ -648,14 +648,10 @@ class VoiceController:
         *,
         dry_run: bool = False,
     ) -> tuple[ExecutionResult, bool]:
-        """Speak pre-execution confirmation before executing an actionable command."""
+        """Start actionable commands immediately, then speak their confirmation."""
         ack_text = format_command_ack(intent, is_dac_mode=self.is_dac_mode())
-        ack_spoken = False
-        already_ducked = self._duck_saved is not None
-        did_duck = False
-
-        if not dry_run and ack_text and self.enable_tts and self.enable_command_ack:
-            did_duck = False if already_ducked else self._begin_duck()
+        should_ack = not dry_run and bool(ack_text) and self.enable_tts and self.enable_command_ack
+        if should_ack:
             self.events.publish({
                 "type": "ack",
                 "text": ack_text,
@@ -664,20 +660,14 @@ class VoiceController:
                 "ts": time.time(),
             })
             log.info("CMD ACK (%s): %s", intent.action.value, ack_text)
-            ack_spoken = self._speak_answer(ack_text)
 
-        try:
-            res = self.executor.execute(intent, dry_run=dry_run)
-            if ack_text:
-                res.details["ack_text"] = ack_text
-            res.details["ack_spoken"] = ack_spoken
-            if not dry_run and ack_spoken and not res.ok:
-                self._speak_answer(format_command_failure(res))
-        finally:
-            if did_duck:
-                skip_restore = self._is_volume_or_mute_action(intent.action.value) and not res.details.get("volume_disabled")
-                self._restore_duck(skip_restore=skip_restore)
-
+        res = self.executor.execute(intent, dry_run=dry_run)
+        ack_spoken = self._speak_answer(ack_text) if should_ack else False
+        if ack_text:
+            res.details["ack_text"] = ack_text
+        res.details["ack_spoken"] = ack_spoken
+        if ack_spoken and not res.ok:
+            self._speak_answer(format_command_failure(res))
         return res, ack_spoken
 
     def _pause_lms_for_quiz(self) -> None:

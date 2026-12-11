@@ -106,7 +106,7 @@ def is_dac_mode(state_file: Path | None = None) -> bool:
 
 
 def format_command_ack(intent: VoiceIntent, is_dac_mode: bool = False) -> str | None:
-    """Build a short, natural Korean spoken confirmation to announce BEFORE executing a command.
+    """Build a short, natural Korean spoken confirmation for an actionable command.
 
     Returns None for non-action / already-spoken intents (Q&A, weather, now_playing, quiz, unknown),
     or for volume commands when in DAC mode (where volume is fixed at 100%).
