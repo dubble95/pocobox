@@ -611,8 +611,8 @@ DISPLAY_HTML = r"""<!doctype html>
     aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center;
     background: #000000;
   }
-  .yt-video-wrap iframe, #ytPlayer {
-    width: 100% !important; height: 100% !important; border: 0 !important;
+  .yt-video-wrap video {
+    display: block;
   }
   .yt-tap-badge {
     position: absolute; inset: 0; margin: auto;
@@ -729,9 +729,7 @@ DISPLAY_HTML = r"""<!doctype html>
     </div>
 
     <div class="yt-stage" id="ytStage" onclick="handleYtStageClick(event)">
-      <div class="yt-video-wrap" id="ytVideoWrap">
-        <div id="ytPlayer"></div>
-      </div>
+      <div class="yt-video-wrap" id="ytVideoWrap"></div>
       <div id="ytTapBadge" class="yt-tap-badge">▶</div>
     </div>
 
@@ -799,8 +797,6 @@ DISPLAY_HTML = r"""<!doctype html>
   let playbackState = { mode: "stop", elapsed: 0, duration: 0, updatedAt: Date.now() };
 
   /* YouTube & Continuous K-Pop MV Player State */
-  let ytPlayer = null;
-  let ytApiLoaded = false;
   let ytActive = false;
   let ytQueue = [];
   let ytIndex = 0;
@@ -819,26 +815,6 @@ DISPLAY_HTML = r"""<!doctype html>
   let ytMediaRetryId = "";
   let ytResumeAtSec = 0;
   let ytViewerBlocked = false;
-
-  function loadYouTubeIframeApi() {
-    if (window.YT && window.YT.Player) {
-      ytApiLoaded = true;
-      return;
-    }
-    if (document.getElementById("ytApiScript")) return;
-    const tag = document.createElement("script");
-    tag.id = "ytApiScript";
-    tag.src = "https://www.youtube.com/iframe_api";
-    document.head.appendChild(tag);
-  }
-
-  window.onYouTubeIframeAPIReady = function() {
-    ytApiLoaded = true;
-    if (ytQueue.length > 0 && ytActive && !ytPlayer && !ytVideoMode && !ytVideoEl) {
-      const vid = ytQueue[ytIndex] ? ytQueue[ytIndex].id : "";
-      if (vid) initYtPlayer(vid);
-    }
-  };
 
   function isYtVideo() {
     return ytVideoMode && !!ytVideoEl;
@@ -874,8 +850,6 @@ DISPLAY_HTML = r"""<!doctype html>
     ytMse = null;
     ytSbVideo = null;
     ytSbAudio = null;
-    const playerEl = document.getElementById("ytPlayer");
-    if (playerEl) playerEl.style.display = "";
   }
 
   async function fetchYtStreamInfo(cur, forceRefresh) {
@@ -947,8 +921,6 @@ DISPLAY_HTML = r"""<!doctype html>
 
   function initYtVideoEl(cur) {
     destroyYtVideoEl();
-    const playerEl = document.getElementById("ytPlayer");
-    if (playerEl) playerEl.style.display = "none";
     const wrap = document.getElementById("ytVideoWrap");
     const v = document.createElement("video");
     v.id = "ytMseVideo";
@@ -1148,19 +1120,14 @@ DISPLAY_HTML = r"""<!doctype html>
     startYtMediaMse(cur, info);
   }
 
-  // MSE-first playback: the YouTube IFrame embed is the last resort because
-  // WEB_EMBEDDED_PLAYER streams are increasingly rejected (auth errors) by
-  // YouTube, which made every video skip after a few seconds.
-  async function startYtCurrent(cur, allowIframeFallback) {
+  // All clients play through yt-dlp resolved MSE streams. The YouTube IFrame
+  // embed was removed: many videos refuse embedded playback, which used to
+  // break the queue, and embed auth errors are indistinguishable from network
+  // failures in the player.
+  async function startYtCurrent(cur) {
     if (!cur) return;
     ytMediaRetryId = "";
     ytResumeAtSec = 0;
-    if (!IS_KIOSK) {
-      // Secondary displays keep using the IFrame player: their MSE codec
-      // support differs from the kiosk and must not trigger global fallbacks.
-      if (ytApiLoaded && window.YT && window.YT.Player) initYtPlayer(cur.id);
-      return;
-    }
     showSubtitle("info", "YouTube", "영상을 불러오는 중...", cur.title || "", 2500);
     let info = null;
     try {
@@ -1180,9 +1147,7 @@ DISPLAY_HTML = r"""<!doctype html>
       return;
     }
     reportYtMediaIssue("stream-info-missing", cur.id);
-    if (allowIframeFallback !== false && ytApiLoaded && window.YT && window.YT.Player) {
-      initYtPlayer(cur.id);
-    }
+    onYtMediaError();
   }
 
   function onYtMediaError(err) {
@@ -1250,101 +1215,6 @@ DISPLAY_HTML = r"""<!doctype html>
     closeYouTube(null, false);
   }
 
-  function initYtPlayer(videoId) {
-    const cur = ytQueue[ytIndex] || null;
-    if (IS_KIOSK && cur && cur.stream) {
-      initYtVideoEl(cur);
-      loadYtMediaStream(cur);
-      return;
-    }
-    destroyYtVideoEl();
-    if (ytPlayer && ytPlayer.loadVideoById) {
-      ytPlayer.loadVideoById(videoId);
-      return;
-    }
-    ytPlayer = new YT.Player("ytPlayer", {
-      videoId: videoId,
-      playerVars: {
-        autoplay: 1,
-        controls: 1,
-        rel: 0,
-        modestbranding: 1,
-        playsinline: 1,
-        enablejsapi: 1,
-        fs: 0,
-        origin: location.origin
-      },
-      events: {
-        onReady: onYtReady,
-        onStateChange: onYtStateChange,
-        onError: onYtError
-      }
-    });
-  }
-
-  function onYtReady(event) {
-    try {
-      if (event.target.unMute) event.target.unMute();
-      if (event.target.setVolume) event.target.setVolume(ytVolume);
-      event.target.playVideo();
-    } catch (_) {}
-    updateYtUi();
-    fetch("/youtube/control", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "ensure_dac" })
-    }).catch(() => {});
-  }
-
-  function onYtStateChange(event) {
-    const playBtn = document.getElementById("ytPlayBtn");
-    if (event.data === (window.YT ? YT.PlayerState.ENDED : 0)) {
-      if (!ytActive || !IS_KIOSK) return;
-      // Continuous autoplay next video when current video ends (queue loops the mix)!
-      ytNext(null, true);
-    } else if (event.data === (window.YT ? YT.PlayerState.PLAYING : 1)) {
-      try {
-        if (event.target.unMute) event.target.unMute();
-        if (event.target.setVolume) event.target.setVolume(ytVolume);
-      } catch (_) {}
-      fetch("/youtube/control", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "ensure_dac" })
-      }).catch(() => {});
-      notifyYtControl("sync", { active: true, playing: true, index: ytIndex });
-      if (playBtn) playBtn.textContent = "⏸";
-      updateYtUi();
-    } else if (event.data === (window.YT ? YT.PlayerState.PAUSED : 2)) {
-      notifyYtControl("sync", { active: true, playing: false, index: ytIndex });
-      if (playBtn) playBtn.textContent = "▶";
-    }
-  }
-
-  function onYtError(event) {
-    if (!IS_KIOSK) {
-      reportYtMediaIssue("viewer-iframe-error", String(event && event.data));
-      ytViewerBlocked = true;
-      closeYouTube(null, false);
-      return;
-    }
-    reportYtMediaIssue("iframe-error", JSON.stringify({
-      code: event && typeof event.data === "number" ? event.data : null,
-      id: (ytQueue[ytIndex] || {}).id || "",
-      index: ytIndex,
-      apiLoaded: ytApiLoaded
-    }));
-    const cur = ytQueue[ytIndex];
-    if (cur && cur.category === "direct") {
-      showSubtitle("info", "YouTube", "이 영상은 재생할 수 없습니다.", "링크를 확인해주세요", 3000);
-      closeYouTube(null, true);
-      return;
-    }
-    // If embedding is disallowed or error occurs, skip to next video automatically
-    showSubtitle("info", "YouTube", "다음 음악 영상으로 이동합니다.", "자동 건너뛰기", 2200);
-    setTimeout(() => ytNext(null, true), 800);
-  }
-
   async function startKpopMv(category) {
     category = category || "all";
     ytCategory = category;
@@ -1399,7 +1269,6 @@ DISPLAY_HTML = r"""<!doctype html>
       overlay.setAttribute("aria-hidden", "false");
     }
 
-    loadYouTubeIframeApi();
     startYtCurrent(ytQueue[ytIndex]);
     updateYtUi();
     resetYtControlsTimer();
@@ -1440,11 +1309,7 @@ DISPLAY_HTML = r"""<!doctype html>
     ytMediaRetryId = "";
     ytResumeAtSec = 0;
     const cur = ytQueue[ytIndex];
-    if (cur) {
-      startYtCurrent(cur);
-    } else if (ytPlayer && ytPlayer.loadVideoById) {
-      try { ytPlayer.loadVideoById(cur.id); } catch (_) {}
-    }
+    if (cur) startYtCurrent(cur);
     if (icon) showYtTapBadge(icon);
     updateYtUi();
     resetYtControlsTimer();
@@ -1463,11 +1328,7 @@ DISPLAY_HTML = r"""<!doctype html>
 
   function ytVolumeBy(e, delta) {
     if (e) e.stopPropagation();
-    let current = ytVolume;
-    try {
-      if (ytPlayer && ytPlayer.getVolume) current = ytPlayer.getVolume();
-    } catch (_) {}
-    ytVolume = Math.max(0, Math.min(100, Math.round(current) + delta));
+    ytVolume = Math.max(0, Math.min(100, Math.round(ytVolume) + delta));
     if (isYtVideo()) {
       ytVideoEl.volume = ytVolume / 100;
       showYtTapBadge(delta > 0 ? "🔊" : (ytVolume === 0 ? "🔇" : "🔉"));
@@ -1476,10 +1337,6 @@ DISPLAY_HTML = r"""<!doctype html>
       notifyYtControl("sync", { volume: ytVolume });
       return;
     }
-    try {
-      if (ytPlayer && ytPlayer.setVolume) ytPlayer.setVolume(ytVolume);
-      if (ytVolume > 0 && ytPlayer && ytPlayer.unMute) ytPlayer.unMute();
-    } catch (_) {}
     showYtTapBadge(delta > 0 ? "🔊" : (ytVolume === 0 ? "🔇" : "🔉"));
     updateYtUi();
     resetYtControlsTimer();
@@ -1501,21 +1358,6 @@ DISPLAY_HTML = r"""<!doctype html>
       resetYtControlsTimer();
       return;
     }
-    if (!ytPlayer) return;
-    let isPlaying = false;
-    try {
-      const st = ytPlayer.getPlayerState ? ytPlayer.getPlayerState() : -1;
-      isPlaying = (st === (window.YT ? YT.PlayerState.PLAYING : 1));
-      if (isPlaying) {
-        ytPlayer.pauseVideo();
-        showYtTapBadge("⏸");
-        notifyYtControl("pause");
-      } else {
-        ytPlayer.playVideo();
-        showYtTapBadge("▶");
-        notifyYtControl("play");
-      }
-    } catch (_) {}
     resetYtControlsTimer();
   }
 
@@ -1566,9 +1408,6 @@ DISPLAY_HTML = r"""<!doctype html>
     ytDirectErrorCount = 0;
     ytMediaStartedOnce = false;
     destroyYtVideoEl();
-    if (ytPlayer && ytPlayer.stopVideo) {
-      try { ytPlayer.stopVideo(); } catch (_) {}
-    }
     const overlay = document.getElementById("ytOverlay");
     if (overlay) {
       overlay.style.display = "none";
@@ -1855,10 +1694,8 @@ DISPLAY_HTML = r"""<!doctype html>
         closeYouTube(null, false);
       } else if (ev.cmd === "pause") {
         if (isYtVideo()) ytVideoEl.pause();
-        else if (ytPlayer && ytPlayer.pauseVideo) ytPlayer.pauseVideo();
       } else if (ev.cmd === "play") {
         if (isYtVideo()) ytVideoEl.play().catch(() => {});
-        else if (ytPlayer && ytPlayer.playVideo) ytPlayer.playVideo();
       } else if (ev.cmd === "next") {
         if (typeof ev.index === "number") ytGoTo(ev.index, false, "⏭");
         else ytNext(null, false);
@@ -1873,9 +1710,6 @@ DISPLAY_HTML = r"""<!doctype html>
       if (isYtVideo()) {
         ytVideoEl.volume = Math.max(0, Math.min(1, (ev.duck ? Math.min(15, ytVolume) : ytVolume) / 100));
         return;
-      }
-      if (ytPlayer && ytPlayer.setVolume) {
-        ytPlayer.setVolume(ev.duck ? Math.min(15, ytVolume) : ytVolume);
       }
       return;
     }

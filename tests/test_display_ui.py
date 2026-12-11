@@ -198,7 +198,13 @@ print(JSON.stringify({{before:JSON.parse(before),duringVisible:JSON.parse(during
         self.assertIn("if (!IS_KIOSK) return;  // only the kiosk may switch the shared backend", DISPLAY_HTML)
         self.assertIn('reportYtMediaIssue("viewer-media-error"', DISPLAY_HTML)
         self.assertIn("if (ytActive && IS_KIOSK) ytNext(null, true);", DISPLAY_HTML)
-        self.assertIn("if (!ytActive || !IS_KIOSK) return;", DISPLAY_HTML)
+        # The YouTube IFrame embed is gone for good: too many videos refuse
+        # embedded playback, so every client uses the resolved MSE stream.
+        self.assertNotIn("iframe_api", DISPLAY_HTML)
+        self.assertNotIn("YT.Player", DISPLAY_HTML)
+        self.assertNotIn("onYouTubeIframeAPIReady", DISPLAY_HTML)
+        self.assertNotIn("ytPlayer", DISPLAY_HTML)
+        self.assertNotIn('id="ytPlayer"', DISPLAY_HTML)
         # Bounded MSE buffering keeps long 720p videos playable instead of
         # silently dropping appends and ending the track early.
         self.assertIn("MAX_BUFFER_AHEAD_SEC", DISPLAY_HTML)
@@ -206,10 +212,9 @@ print(JSON.stringify({{before:JSON.parse(before),duringVisible:JSON.parse(during
         self.assertIn('reportYtMediaIssue("retry-fresh-stream"', DISPLAY_HTML)
         self.assertIn("fetchYtStreamInfo(cur, true)", DISPLAY_HTML)
         self.assertIn("ytResumeAtSec", DISPLAY_HTML)
-        # Viewers stay on the IFrame player and must not loop restart attempts.
+        # Viewers must not loop restart attempts after a local playback error.
         self.assertIn("ytViewerBlocked = true;", DISPLAY_HTML)
         self.assertIn("(IS_KIOSK || !ytViewerBlocked)", DISPLAY_HTML)
-        self.assertIn("if (IS_KIOSK && cur && cur.stream)", DISPLAY_HTML)
 
     def test_kiosk_touch_and_udev_rules(self) -> None:
         kiosk_sh = (REPO_ROOT / "infra" / "display" / "pocobox-kiosk-start.sh").read_text(encoding="utf-8")
