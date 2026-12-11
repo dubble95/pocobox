@@ -206,6 +206,10 @@ print(JSON.stringify({{before:JSON.parse(before),duringVisible:JSON.parse(during
         self.assertIn('reportYtMediaIssue("retry-fresh-stream"', DISPLAY_HTML)
         self.assertIn("fetchYtStreamInfo(cur, true)", DISPLAY_HTML)
         self.assertIn("ytResumeAtSec", DISPLAY_HTML)
+        # Viewers stay on the IFrame player and must not loop restart attempts.
+        self.assertIn("ytViewerBlocked = true;", DISPLAY_HTML)
+        self.assertIn("(IS_KIOSK || !ytViewerBlocked)", DISPLAY_HTML)
+        self.assertIn("if (IS_KIOSK && cur && cur.stream)", DISPLAY_HTML)
 
     def test_kiosk_touch_and_udev_rules(self) -> None:
         kiosk_sh = (REPO_ROOT / "infra" / "display" / "pocobox-kiosk-start.sh").read_text(encoding="utf-8")

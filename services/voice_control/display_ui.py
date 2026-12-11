@@ -818,6 +818,7 @@ DISPLAY_HTML = r"""<!doctype html>
   let ytMediaSeq = 0;
   let ytMediaRetryId = "";
   let ytResumeAtSec = 0;
+  let ytViewerBlocked = false;
 
   function loadYouTubeIframeApi() {
     if (window.YT && window.YT.Player) {
@@ -1154,6 +1155,12 @@ DISPLAY_HTML = r"""<!doctype html>
     if (!cur) return;
     ytMediaRetryId = "";
     ytResumeAtSec = 0;
+    if (!IS_KIOSK) {
+      // Secondary displays keep using the IFrame player: their MSE codec
+      // support differs from the kiosk and must not trigger global fallbacks.
+      if (ytApiLoaded && window.YT && window.YT.Player) initYtPlayer(cur.id);
+      return;
+    }
     showSubtitle("info", "YouTube", "영상을 불러오는 중...", cur.title || "", 2500);
     let info = null;
     try {
@@ -1184,6 +1191,7 @@ DISPLAY_HTML = r"""<!doctype html>
       // A secondary viewer must never change the kiosk's backend or queue:
       // its unsupported codecs used to force a global LMS audio fallback.
       reportYtMediaIssue("viewer-media-error", err && err.message ? err.message : "media-error");
+      ytViewerBlocked = true;  // do not auto-restart and spam the same failure
       showSubtitle("info", "YouTube", "이 브라우저에서는 재생할 수 없습니다.", "키오스크 재생은 계속됩니다", 4000);
       closeYouTube(null, false);
       return;
@@ -1244,7 +1252,7 @@ DISPLAY_HTML = r"""<!doctype html>
 
   function initYtPlayer(videoId) {
     const cur = ytQueue[ytIndex] || null;
-    if (cur && cur.stream) {
+    if (IS_KIOSK && cur && cur.stream) {
       initYtVideoEl(cur);
       loadYtMediaStream(cur);
       return;
@@ -1316,6 +1324,7 @@ DISPLAY_HTML = r"""<!doctype html>
   function onYtError(event) {
     if (!IS_KIOSK) {
       reportYtMediaIssue("viewer-iframe-error", String(event && event.data));
+      ytViewerBlocked = true;
       closeYouTube(null, false);
       return;
     }
@@ -1369,6 +1378,7 @@ DISPLAY_HTML = r"""<!doctype html>
   }
 
   function startYouTubePlayback(videos, startIndex, query, volume) {
+    ytViewerBlocked = false;
     startIndex = startIndex || 0;
     query = query || "kpop";
     ytQueue = videos || [];
@@ -2115,7 +2125,7 @@ DISPLAY_HTML = r"""<!doctype html>
       if (outBadge) outBadge.textContent = s.audio_output_label || "🔊 오디오";
       updateQuizBadge(s.quiz);
 
-      if (s.youtube && s.youtube.active && !ytActive) {
+      if (s.youtube && s.youtube.active && !ytActive && (IS_KIOSK || !ytViewerBlocked)) {
         if (s.youtube.videos && s.youtube.videos.length > 0) {
           startYouTubePlayback(s.youtube.videos, s.youtube.index || 0, s.youtube.query || "kpop", s.youtube.volume);
         } else if (s.youtube.current) {
