@@ -720,7 +720,12 @@ class TestDaemonYouTubeEndpointsAndState(unittest.TestCase):
         self.assertEqual(first["audio_url"], "audio-url")
         self.assertEqual(first["video_codecs"], "avc1.4D4015")
         self.assertEqual(first["title"], "A Whole New World")
-        self.assertEqual(second, first)
+        self.assertFalse(first["cache_hit"])
+        self.assertGreaterEqual(first["resolve_ms"], 0.0)
+        self.assertTrue(second["cache_hit"])
+        self.assertEqual(second["resolve_ms"], 0.0)
+        self.assertEqual(second["video_url"], first["video_url"])
+        self.assertEqual(second["audio_url"], first["audio_url"])
         mock_run.assert_called_once()
 
     def test_direct_url_video_mode_publishes_mse_queue(self) -> None:

@@ -2860,8 +2860,9 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
             if not head_only:
                 self.wfile.write(data)
 
-        def _proxy_youtube_stream(self, stream_url: str, content_type: str, cache_evict_key: str | None = None, player_client: str | None = None) -> None:
+        def _proxy_youtube_stream(self, stream_url: str, content_type: str, cache_evict_key: str | None = None, player_client: str | None = None, media_kind: str = "") -> None:
             """Stream a resolved googlevideo URL to the kiosk (same-origin, MSE-friendly)."""
+            started = time.monotonic()
             try:
                 req = urllib.request.Request(stream_url, headers={"User-Agent": "Mozilla/5.0 (PocoBox)"})
                 range_header = self.headers.get("Range")
@@ -2869,6 +2870,14 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
                     req.add_header("Range", range_header)
                 with urllib.request.urlopen(req, timeout=30) as resp:
                     status = resp.status
+                    log.info(
+                        "YouTube media fetch: id=%s kind=%s client=%s upstream_status=%s fetch_ms=%.1f",
+                        cache_evict_key or "-",
+                        media_kind or "-",
+                        player_client or "default",
+                        status,
+                        (time.monotonic() - started) * 1000.0,
+                    )
                     length = resp.headers.get("Content-Length")
                     content_range = resp.headers.get("Content-Range")
                     self.send_response(status)
@@ -2893,7 +2902,16 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
             except (BrokenPipeError, ConnectionResetError):
                 return
             except Exception as exc:
-                log.warning("YouTube stream proxy failed: %s", exc)
+                upstream_status = exc.code if isinstance(exc, urllib.error.HTTPError) else "error"
+                log.warning(
+                    "YouTube media fetch failed: id=%s kind=%s client=%s upstream_status=%s proxy_status=502 fetch_ms=%.1f error=%s",
+                    cache_evict_key or "-",
+                    media_kind or "-",
+                    player_client or "default",
+                    upstream_status,
+                    (time.monotonic() - started) * 1000.0,
+                    exc,
+                )
                 if cache_evict_key:
                     # The resolved (cached) URLs were rejected by googlevideo;
                     # drop them so the next /youtube/stream resolve is fresh
@@ -3000,7 +3018,7 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
                     self._send_json(404, {"ok": False, "error": f"No {kind} stream for {vid}"})
                     return
                 content_type = media.get(f"{kind}_mime") or (media.get("muxed_mime") if kind == "muxed" else None) or f"{kind}/mp4"
-                self._proxy_youtube_stream(stream_url, content_type, cache_evict_key=vid, player_client=media.get("player_client"))
+                self._proxy_youtube_stream(stream_url, content_type, cache_evict_key=vid, player_client=media.get("player_client"), media_kind=kind)
                 return
             if path == "/learning/entries":
                 learner = controller.interpreter.adaptive_learner if controller.interpreter else None

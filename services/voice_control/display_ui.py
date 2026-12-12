@@ -813,6 +813,8 @@ DISPLAY_HTML = r"""<!doctype html>
   let ytPendingPumps = 0;
   let ytMediaSeq = 0;
   let ytMediaRetryId = "";
+  let ytMediaRetryPending = false;
+  let ytRetryAwaitingPlayback = false;
   let ytResumeAtSec = 0;
   let ytViewerBlocked = false;
 
@@ -933,6 +935,10 @@ DISPLAY_HTML = r"""<!doctype html>
     v.addEventListener("playing", () => {
       ytDirectErrorCount = 0;
       ytMediaStartedOnce = true;
+      if (ytRetryAwaitingPlayback) {
+        ytRetryAwaitingPlayback = false;
+        reportYtMediaIssue("retry-playback-resumed", cur.id + " at " + v.currentTime.toFixed(1) + "s client=" + ((cur.stream && cur.stream.player_client) || "default"));
+      }
       fetch("/youtube/control", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1127,6 +1133,8 @@ DISPLAY_HTML = r"""<!doctype html>
   async function startYtCurrent(cur) {
     if (!cur) return;
     ytMediaRetryId = "";
+    ytMediaRetryPending = false;
+    ytRetryAwaitingPlayback = false;
     ytResumeAtSec = 0;
     showSubtitle("info", "YouTube", "영상을 불러오는 중...", cur.title || "", 2500);
     let info = null;
@@ -1161,6 +1169,14 @@ DISPLAY_HTML = r"""<!doctype html>
       closeYouTube(null, false);
       return;
     }
+    const current = ytQueue[ytIndex];
+    if (current && ytMediaRetryPending && ytMediaRetryId === current.id) {
+      // Video and audio fail together when googlevideo rejects one client.
+      // The first failure already scheduled the sole retry; a duplicate must
+      // not trigger audio fallback before that retry gets a chance to run.
+      reportYtMediaIssue("retry-duplicate-suppressed", current.id);
+      return;
+    }
     ytDirectErrorCount += 1;
     const mediaEl = ytVideoEl;
     const mediaState = mediaEl ? {
@@ -1177,16 +1193,29 @@ DISPLAY_HTML = r"""<!doctype html>
       // daemon evicted the poisoned URL, so resolve a fresh stream once
       // instead of skipping the video or dropping to audio-only playback.
       ytMediaRetryId = cur.id;
+      ytMediaRetryPending = true;
+      ytRetryAwaitingPlayback = false;
       ytResumeAtSec = mediaEl && mediaEl.currentTime > 0.5 ? mediaEl.currentTime : 0;
-      reportYtMediaIssue("retry-fresh-stream", cur.id + " at " + ytResumeAtSec.toFixed(1) + "s");
+      reportYtMediaIssue("retry-fresh-stream", cur.id + " at " + ytResumeAtSec.toFixed(1) + "s client=" + ((cur.stream && cur.stream.player_client) || "default"));
       setTimeout(() => {
         if (ytActive && ytQueue[ytIndex] === cur) {
           initYtVideoEl(cur);
           fetchYtStreamInfo(cur, true).then(info => {
             if (!ytActive || ytQueue[ytIndex] !== cur) return;
-            if (info) startYtMediaMse(cur, info);
-            else onYtMediaError();
-          }).catch(() => onYtMediaError());
+            ytMediaRetryPending = false;
+            if (info) {
+              ytRetryAwaitingPlayback = true;
+              reportYtMediaIssue("retry-stream-ready", cur.id + " at " + ytResumeAtSec.toFixed(1) + "s client=" + (info.player_client || "default") + " cache=" + (info.cache_hit ? "hit" : "miss") + " resolve_ms=" + info.resolve_ms);
+              startYtMediaMse(cur, info);
+            } else {
+              ytRetryAwaitingPlayback = false;
+              onYtMediaError();
+            }
+          }).catch(() => {
+            ytMediaRetryPending = false;
+            ytRetryAwaitingPlayback = false;
+            onYtMediaError();
+          });
         }
       }, 500);
       return;
@@ -1407,6 +1436,8 @@ DISPLAY_HTML = r"""<!doctype html>
     clearTimeout(ytControlsTimer);
     ytDirectErrorCount = 0;
     ytMediaStartedOnce = false;
+    ytMediaRetryPending = false;
+    ytRetryAwaitingPlayback = false;
     destroyYtVideoEl();
     const overlay = document.getElementById("ytOverlay");
     if (overlay) {

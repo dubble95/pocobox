@@ -794,10 +794,19 @@ def resolve_youtube_media(video_id: str) -> dict[str, Any] | None:
     video_id = str(video_id or "").strip()
     if not _YOUTUBE_VIDEO_ID_RE.fullmatch(video_id):
         return None
+    started = time.monotonic()
     now = time.time()
     cached = _YOUTUBE_MEDIA_CACHE.get(video_id)
     if cached and cached[0] > now:
-        return dict(cached[1])
+        media = dict(cached[1])
+        media["cache_hit"] = True
+        media["resolve_ms"] = 0.0
+        log.info(
+            "YouTube stream resolve: id=%s cache=hit client=%s resolve_ms=0.0",
+            video_id,
+            media.get("player_client", "default"),
+        )
+        return media
     skipped = _YOUTUBE_BAD_CLIENTS.get(video_id, set())
     payload: dict[str, Any] | None = None
     used_client = ""
@@ -813,7 +822,12 @@ def resolve_youtube_media(video_id: str) -> dict[str, Any] | None:
         except Exception as exc:
             last_error = exc
     if payload is None:
-        log.warning("YouTube stream resolution failed for %s: %s", video_id, last_error)
+        log.warning(
+            "YouTube stream resolve failed: id=%s cache=miss resolve_ms=%.1f error=%s",
+            video_id,
+            (time.monotonic() - started) * 1000.0,
+            last_error,
+        )
         return None
     formats = payload.get("formats") or []
     muxed, video_fmt, audio_fmt = _pick_youtube_formats(formats)
@@ -822,6 +836,8 @@ def resolve_youtube_media(video_id: str) -> dict[str, Any] | None:
         "artist": str(payload.get("uploader") or payload.get("channel") or ""),
         "duration": payload.get("duration") or 0,
         "player_client": used_client or "default",
+        "cache_hit": False,
+        "resolve_ms": round((time.monotonic() - started) * 1000.0, 1),
     }
     if muxed is not None:
         media["muxed_url"] = muxed["url"]
@@ -843,6 +859,12 @@ def resolve_youtube_media(video_id: str) -> dict[str, Any] | None:
             media["audio_codecs"] = str(audio_fmt.get("acodec"))
             media["audio_mime"] = _youtube_mime(audio_fmt, "audio/mp4")
     _YOUTUBE_MEDIA_CACHE[video_id] = (now + _YOUTUBE_MEDIA_TTL_SEC, media)
+    log.info(
+        "YouTube stream resolve: id=%s cache=miss client=%s resolve_ms=%.1f",
+        video_id,
+        media["player_client"],
+        media["resolve_ms"],
+    )
     return dict(media)
 
 

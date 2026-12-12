@@ -216,6 +216,99 @@ print(JSON.stringify({{before:JSON.parse(before),duringVisible:JSON.parse(during
         self.assertIn("ytViewerBlocked = true;", DISPLAY_HTML)
         self.assertIn("(IS_KIOSK || !ytViewerBlocked)", DISPLAY_HTML)
 
+    def test_youtube_duplicate_track_errors_do_not_cancel_fresh_retry(self) -> None:
+        if not os.path.exists(_JSC_PATH):
+            self.skipTest("JavaScriptCore unavailable")
+        js = _extract_script(DISPLAY_HTML)
+        start = js.index("  function onYtMediaError")
+        end = js.index("  async function requestYtAudioFallback", start)
+        handler_js = js[start:end]
+        stubs = """
+var ytActive = true;
+var IS_KIOSK = true;
+var ytQueue = [{id:"1F7c8zIhBGg",url:"https://www.youtube.com/watch?v=1F7c8zIhBGg",stream:{player_client:"android_sdkless"}}];
+var ytIndex = 0;
+var ytMediaRetryId = "";
+var ytMediaRetryPending = false;
+var ytRetryAwaitingPlayback = false;
+var ytResumeAtSec = 0;
+var ytDirectErrorCount = 0;
+var ytMediaStartedOnce = false;
+var ytVideoEl = {currentTime:42.5,readyState:0,error:null};
+var ytMse = {readyState:"open"};
+var ytSbVideo = null;
+var ytSbAudio = null;
+var timers = [];
+var reasons = [];
+var fallbackCount = 0;
+var forcedRefresh = false;
+var resumeAtStart = -1;
+var pendingAtStart = true;
+var awaitingAtStart = false;
+var startedInfo = null;
+function reportYtMediaIssue(reason, detail) { reasons.push({reason:reason,detail:detail}); }
+function showSubtitle() {}
+function setTimeout(fn, ms) { timers.push({fn:fn,ms:ms}); return timers.length; }
+function initYtVideoEl(cur) { ytVideoEl.currentTime = 0; }
+function fetchYtStreamInfo(cur, force) {
+  forcedRefresh = force;
+  return {then:function(resolve) {
+    resolve({player_client:"ios_producer",cache_hit:false,resolve_ms:12.3});
+    return {catch:function() {}};
+  }};
+}
+function startYtMediaMse(cur, info) {
+  startedInfo = info;
+  resumeAtStart = ytResumeAtSec;
+  pendingAtStart = ytMediaRetryPending;
+  awaitingAtStart = ytRetryAwaitingPlayback;
+}
+function requestYtAudioFallback(cur) { fallbackCount += 1; }
+function ytNext() {}
+"""
+        with tempfile.NamedTemporaryFile(suffix=".js", mode="w", encoding="utf-8", delete=False) as tf:
+            tf.write(stubs + handler_js)
+            src_path = tf.name
+        try:
+            checker = f"""
+load({json.dumps(src_path)});
+onYtMediaError(new Error("video 502"));
+onYtMediaError(new Error("audio 502"));
+var fallbackAfterDuplicate = fallbackCount;
+timers[0].fn();
+var fallbackAfterFreshStart = fallbackCount;
+onYtMediaError(new Error("fresh stream failed"));
+print(JSON.stringify({{
+  fallbackAfterDuplicate:fallbackAfterDuplicate,
+  fallbackAfterFreshStart:fallbackAfterFreshStart,
+  fallbackAfterRetryFailure:fallbackCount,
+  timerCount:timers.length,
+  forcedRefresh:forcedRefresh,
+  resumeAtStart:resumeAtStart,
+  pendingAtStart:pendingAtStart,
+  awaitingAtStart:awaitingAtStart,
+  readyClient:startedInfo.player_client,
+  duplicateSuppressed:reasons.some(function(x) {{ return x.reason === "retry-duplicate-suppressed"; }}),
+  streamReady:reasons.some(function(x) {{ return x.reason === "retry-stream-ready"; }})
+}}));
+"""
+            res = subprocess.run([_JSC_PATH, "-e", checker], capture_output=True, text=True, check=False)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            result = json.loads(res.stdout.strip().splitlines()[-1])
+        finally:
+            os.unlink(src_path)
+        self.assertEqual(result["fallbackAfterDuplicate"], 0)
+        self.assertEqual(result["fallbackAfterFreshStart"], 0)
+        self.assertEqual(result["fallbackAfterRetryFailure"], 1)
+        self.assertEqual(result["timerCount"], 1)
+        self.assertTrue(result["forcedRefresh"])
+        self.assertEqual(result["resumeAtStart"], 42.5)
+        self.assertFalse(result["pendingAtStart"])
+        self.assertTrue(result["awaitingAtStart"])
+        self.assertEqual(result["readyClient"], "ios_producer")
+        self.assertTrue(result["duplicateSuppressed"])
+        self.assertTrue(result["streamReady"])
+
     def test_kiosk_touch_and_udev_rules(self) -> None:
         kiosk_sh = (REPO_ROOT / "infra" / "display" / "pocobox-kiosk-start.sh").read_text(encoding="utf-8")
         self.assertIn('user_pref("dom.w3c_touch_events.enabled", 1);', kiosk_sh)
