@@ -2786,7 +2786,42 @@ def start_hw_button_watcher(controller: VoiceController) -> None:
     threading.Thread(target=_watch, daemon=True).start()
 
 
+class RepeatedYouTubeIssueLog:
+    """Keep repeated viewer capability failures useful without flooding the journal."""
+
+    def __init__(self, interval_sec: float = 60.0) -> None:
+        self.interval_sec = interval_sec
+        self._last_logged: dict[str, float] = {}
+        self._suppressed: dict[str, int] = {}
+        self._lock = threading.Lock()
+
+    def record(self, reason: str, now: float | None = None) -> int | None:
+        """Return the suppressed count to log, or None while inside the interval."""
+        if reason not in {"mse-unsupported-mime", "viewer-media-error"}:
+            return 0
+        current = time.monotonic() if now is None else now
+        with self._lock:
+            previous = self._last_logged.get(reason)
+            if previous is not None and current - previous < self.interval_sec:
+                self._suppressed[reason] = self._suppressed.get(reason, 0) + 1
+                return None
+            suppressed = self._suppressed.pop(reason, 0)
+            self._last_logged[reason] = current
+            return suppressed
+
+
 class VoiceHTTPServer(ThreadingHTTPServer):
+    @staticmethod
+    def should_log_request(args: tuple[Any, ...]) -> bool:
+        if not args or not isinstance(args[0], str):
+            return True
+        request_line = args[0]
+        if "/display/state" in request_line or "/display/events" in request_line:
+            return False
+        if "/youtube/debug" in request_line and len(args) > 1 and str(args[1]) == "200":
+            return False
+        return True
+
     # Dashboard/display polling and SSE clients routinely disconnect
     # mid-response; socketserver would print a traceback for each one.
     def handle_error(self, request: Any, client_address: Any) -> None:
@@ -2796,11 +2831,13 @@ class VoiceHTTPServer(ThreadingHTTPServer):
 
 
 def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
+    youtube_issue_logs = RepeatedYouTubeIssueLog()
+
     class VoiceHTTPHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
         def log_message(self, fmt: str, *args: Any) -> None:
-            if args and isinstance(args[0], str) and ("/display/state" in args[0] or "/display/events" in args[0]):
+            if not VoiceHTTPServer.should_log_request(args):
                 return
             log.info("HTTP %s - " + fmt, self.address_string(), *args)
 
@@ -3255,7 +3292,10 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
                 if reason == "progress":
                     log.info("YOUTUBE-MEDIA %s | %s", reason, detail)
                 else:
-                    log.warning("YOUTUBE-MEDIA issue: %s | %s", reason, detail)
+                    suppressed = youtube_issue_logs.record(reason)
+                    if suppressed is not None:
+                        suffix = f" | suppressed_repeats={suppressed}" if suppressed else ""
+                        log.warning("YOUTUBE-MEDIA issue: %s | %s%s", reason, detail, suffix)
                 self._send_json(200, {"ok": True})
                 return
 
