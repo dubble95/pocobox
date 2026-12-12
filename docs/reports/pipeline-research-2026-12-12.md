@@ -13,7 +13,11 @@
   3. 배포 후 실기기에서도 200회 요청이 HTTP 200 200/200, 경고 2건, 성공 access log 0건이었고 전체 304건 OK(skip 3), 라이브 E2E 3/3, dry-run 100/100이었다. **측정 완료**.
   4. sherpa-onnx의 Supertonic 가드·FireRedVAD는 여전히 master에만 있고 PyPI 안정 릴리스는 2.0.4다. **미출시·차단**.
   5. Firefox ESR 153.9의 high impact 수정은 Alpine v3.24 공식 패키지에 없어 운영 업데이트를 적용할 수 없다. **차단**.
-- **남은 최우선 기회:** YouTube 403 후 신선 스트림 재시도 복구를 paired A/B로 분리 검증(V23), sherpa-onnx 다음 안정 릴리스의 Supertonic 가드 단독 평가(V22).
+- **남은 최우선 기회:** sherpa-onnx 다음 안정 릴리스의 Supertonic 가드 단독 평가(V22). YouTube V23은 후속 실기기 검증에서 원인을 수정하고 실제 403 복구를 확인했다(아래 후속 기록 참조).
+
+## 후속 기록: TODO V23 완료
+
+YouTube 신선 스트림 재시도의 paired track 오류 경합을 수정하고, 실제 403에서 `android_sdkless` → `ios_producer` 전환 후 video/audio 206과 kiosk 연속 재생, 34.3초 위치 재개, 보조 viewer 무간섭을 확인했다. client별 5회 paired 측정에서 resolve p50/p95는 3,718.4/4,026.6ms, googlevideo fetch는 60/60 206이었다. 커밋 `6eaea6b`, 상세 결과는 `pipeline-research-2026-12-12-youtube-retry.md`에 기록한다.
 
 > `측정 완료`, `미검증`, `실기기 검증 필요`를 구분했다. 실행하지 않은 실험은 성공으로 세지 않았다.
 

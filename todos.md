@@ -1,9 +1,5 @@
 # TODO
 
-## 2026-12-12 후속 실험
-
-- TODO-2026-12-12 (V23): YouTube 신선 스트림 1회 재시도의 실제 복구와 403/지연을 분리 검증. 2026-12-12 관측 24시간 로그에서 `/youtube/media` 206은 92건이었지만 `1F7c8zIhBGg`에서 403/502가 2건 발생했고, `retry-fresh-stream` 이후 해당 영상의 206은 확인되지 않은 채 LMS 오디오 폴백으로 이어졌다. 동일 영상·재생 위치에서 resolve cache hit/miss와 `android_sdkless`/`ios_producer`/default client별 googlevideo fetch 결과를 구분하고, 신선 스트림 재시도 후 video/audio 206·현재 위치 재개·kiosk 계속 재생·보조 viewer 무간섭을 확인한다. resolve p50/p95도 함께 측정하되, yt-dlp/추출기 대규모 교체나 IFrame 복귀는 하지 않는다. 현재는 단발 403과 재시도 후 복구 실패 여부만 관측했을 뿐 원인·재현성은 **미검증**이다.
-
 ## 2026-12-08 후속 실험
 
 - TODO-2026-12-08 (D04): Gemini 3.1 Flash-Lite structured outputs를 **로컬 스키마·허용 intent 검증과 텍스트 전용 fallback을 유지한 상태**로 A/B. 현재 rule fast-path를 우회하는 비율, 스키마 위반률, `answer_qa`/`unknown` 오분류, 일일 호출 수와 RPM 제한 변화를 측정하고 오분류 증가나 불필요한 클라우드 호출 증가가 있으면 롤백. — 2026-12-08 실기기에서 rule fast-path 163/169(96.45%)와 잔여 meaningful cloud 후보 2건을 확인했고, 현행 2회 재시도 정책으로 baseline/candidate 각 6쌍을 호출했으나 양쪽 모두 성공 0/6(503 high demand 및 12초 read timeout)였다. 성공 응답이 없어 스키마 위반·오분류·지연을 비교할 수 없으므로 **blocked**로 보류했고 운영 코드·한도·인증은 변경하지 않았다. Gemini 3.1 Flash-Lite의 정상 응답이 복구된 뒤 동일 paired 실험을 재개해야 한다.

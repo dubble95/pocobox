@@ -308,6 +308,8 @@ print(JSON.stringify({{
         self.assertEqual(result["readyClient"], "ios_producer")
         self.assertTrue(result["duplicateSuppressed"])
         self.assertTrue(result["streamReady"])
+        # The saved position must still be applied to the fresh MediaSource.
+        self.assertIn("try { v.currentTime = ytResumeAtSec; } catch (_) {}", DISPLAY_HTML)
 
     def test_kiosk_touch_and_udev_rules(self) -> None:
         kiosk_sh = (REPO_ROOT / "infra" / "display" / "pocobox-kiosk-start.sh").read_text(encoding="utf-8")
