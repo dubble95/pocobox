@@ -140,7 +140,7 @@ def restore_persistent_rotation(lock_file: Path) -> None:
     /run/user is tmpfs, so a UI-locked orientation would otherwise be lost on
     every reboot and the kiosk would boot portrait.
     """
-    if lock_file.exists():
+    if lock_file.exists() or not lock_file.parent.is_dir():
         return
     persist = Path(os.environ.get("DISPLAY_ROTATION_PERSIST", "/var/lib/pocobox/display-rotation"))
     try:
@@ -150,13 +150,25 @@ def restore_persistent_rotation(lock_file: Path) -> None:
     if val not in ORIENTATION_TO_TRANSFORM.values():
         return
     try:
-        lock_file.parent.mkdir(parents=True, exist_ok=True)
         lock_file.write_text(val, encoding="utf-8")
         # Voice daemon (uid 10000) must be able to overwrite/clear this lock later.
         os.chown(lock_file, 10000, 10000)
         log.info("Restored persisted rotation lock: %s", val)
     except OSError:
         pass
+
+
+def read_rotation_lock(lock_file: Path) -> str | None:
+    """Read the runtime lock, falling back to persistent storage during early boot."""
+    persist = Path(os.environ.get("DISPLAY_ROTATION_PERSIST", "/var/lib/pocobox/display-rotation"))
+    for path in (lock_file, persist):
+        try:
+            val = path.read_text(encoding="utf-8").strip().lower()
+        except OSError:
+            continue
+        if val in ORIENTATION_TO_TRANSFORM.values():
+            return val
+    return None
 
 
 def main() -> int:
@@ -193,30 +205,35 @@ def main() -> int:
         return 0
 
     monitor_bin = shutil.which("monitor-sensor")
-    if not monitor_bin or not shutil.which("wlr-randr"):
-        log.warning("monitor-sensor or wlr-randr missing; auto-rotation disabled.")
+    if not shutil.which("wlr-randr"):
+        log.warning("wlr-randr missing; display rotation disabled.")
         return 0
+    if not monitor_bin:
+        log.warning("monitor-sensor missing; auto-rotation disabled, rotation lock remains active.")
 
-    log.info("Starting accelerometer auto-rotation (runtime_dir=%s)", runtime_dir)
+    log.info("Starting display rotation (runtime_dir=%s)", runtime_dir)
     current_transform: str | None = None
     applied_sock: tuple[int, int] | None = None
     applied_transform: str | None = None
 
     while not stop:
-        master_fd, slave_fd = pty.openpty()
-        proc = subprocess.Popen(
-            [monitor_bin, "--accel"],
-            stdin=subprocess.DEVNULL,
-            stdout=slave_fd,
-            stderr=slave_fd,
-            close_fds=True,
-        )
-        os.close(slave_fd)
+        master_fd: int | None = None
+        proc: subprocess.Popen[bytes] | None = None
+        if monitor_bin:
+            master_fd, slave_fd = pty.openpty()
+            proc = subprocess.Popen(
+                [monitor_bin, "--accel"],
+                stdin=subprocess.DEVNULL,
+                stdout=slave_fd,
+                stderr=slave_fd,
+                close_fds=True,
+            )
+            os.close(slave_fd)
         buf = ""
         try:
             while not stop:
-                rlist, _, _ = select.select([master_fd], [], [], 1.0)
-                if rlist:
+                rlist, _, _ = select.select([master_fd] if master_fd is not None else [], [], [], 1.0)
+                if rlist and master_fd is not None:
                     try:
                         chunk = os.read(master_fd, 4096)
                     except OSError:
@@ -232,15 +249,8 @@ def main() -> int:
                             if tr:
                                 current_transform = tr
 
-                # Read rotation lock if set manually (e.g. /display/rotate or UI HUD button)
-                locked_target: str | None = None
-                if lock_file.exists():
-                    try:
-                        val = lock_file.read_text(encoding="utf-8").strip().lower()
-                        if val in ORIENTATION_TO_TRANSFORM.values():
-                            locked_target = val
-                    except OSError:
-                        pass
+                # Persistent storage remains readable even before the user runtime exists.
+                locked_target = read_rotation_lock(lock_file)
 
                 cur_sock = _socket_id(wayland_sock)
 
@@ -265,14 +275,15 @@ def main() -> int:
                                 applied_sock = cur_sock
                                 applied_transform = current_transform
 
-                if proc.poll() is not None:
+                if proc is not None and proc.poll() is not None:
                     break
         finally:
-            try:
-                os.close(master_fd)
-            except OSError:
-                pass
-            if proc.poll() is None:
+            if master_fd is not None:
+                try:
+                    os.close(master_fd)
+                except OSError:
+                    pass
+            if proc is not None and proc.poll() is None:
                 proc.terminate()
                 try:
                     proc.wait(timeout=2.0)
