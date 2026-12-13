@@ -4,6 +4,7 @@ PocoBox의 완료된 작업 기록입니다.
 
 ## 2026-12-13
 
+- [x] [완료 2026-12-13] 테스트 스위트 안정화 — `test_local_stt_requests_session_bypasses_environment_proxy`가 `requests` 모듈 미설치 시 `ModuleNotFoundError`로 실패하던 문제를 수정했다. `requests`는 운영 코드에서 선택적 의존성이므로, 테스트가 모듈 부재 시 `skipTest`로 우회하도록 변경해 전체 오프라인 스위트 310건(skip 4) 통과를 복구했다. 커밋 `67cdb2f`, 배포 후 라이브 E2E 3/3, dry-run 100/100 검증 완료.
 - [x] [완료 2026-12-13] 한 곡 무한 반복 재생 추가 — LMS 표준 `playlist repeat 1` 모드로 현재 곡을 반복하고, **"한곡 무한 재생"**, **"반복재생"**, **"한 곡 반복 해제"** 등 한국어·영어 음성 명령을 로컬 규칙 Fast-Path에 추가했다. Now Playing 진행 표시줄, YouTube 컨트롤, 그리고 대시보드에 🔂 토글 및 활성 상태 표시를 추가했으며, 브라우저 YouTube 재생은 현재 영상을 반복하고 LMS 오디오 폴백은 LMS 반복 상태를 공유한다. 음성 ACK, LLM/로컬 SLM 의도 스키마, dry-run, 사용 문서와 신규 회귀를 보강했다. 전체 오프라인 308건 OK(skip 3).
 - [x] [완료 2026-12-13] 대시보드 Now Playing에 한 곡 반복 버튼 추가 — 🔂 반복 버튼과 활성 상태 표시를 대시보드 재생 제어 행에 추가하고, `/display/state` 폴링로 반복 상태를 동기화했다. 전체 오프라인 308건 OK(skip 3).
 
