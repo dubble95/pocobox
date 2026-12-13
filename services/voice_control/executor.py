@@ -156,6 +156,12 @@ def format_command_ack(intent: VoiceIntent, is_dac_mode: bool = False) -> str | 
         return "네, 다음 곡으로 넘어갈게요."
     if act == IntentAction.PREVIOUS:
         return "네, 이전 곡으로 돌아갈게요."
+    if act == IntentAction.REPEAT_ONE:
+        if intent.enabled is False:
+            return "네, 한 곡 반복을 해제할게요."
+        if intent.enabled is None:
+            return "네, 한 곡 반복을 전환할게요."
+        return "네, 현재 곡을 계속 반복할게요."
     if act == IntentAction.VOLUME_SET:
         vol = intent.volume if intent.volume is not None else 50
         return f"네, 볼륨을 {vol}{_korean_ro(vol)} 맞출게요."
@@ -425,6 +431,7 @@ class VoiceExecutor:
             IntentAction.RESUME,
             IntentAction.NEXT,
             IntentAction.PREVIOUS,
+            IntentAction.REPEAT_ONE,
             IntentAction.NOW_PLAYING,
         ):
             if self.youtube_handler is not None:
@@ -597,6 +604,17 @@ class VoiceExecutor:
                 if not dry_run:
                     self.lms.prev_track(player_id)
                 return done(True, "이전 곡으로 돌아갑니다." if not dry_run else "이전 곡 확인(dry-run)")
+
+            if act == IntentAction.REPEAT_ONE:
+                enabled = intent.enabled
+                if enabled is None:
+                    enabled = not bool(self.lms.now_playing(player_id).get("repeat_one"))
+                if not dry_run:
+                    self.lms.set_repeat(player_id, 1 if enabled else 0)
+                msg = "현재 곡을 계속 반복합니다." if enabled else "한 곡 반복을 해제했습니다."
+                if dry_run:
+                    msg += " (dry-run)"
+                return done(True, msg, {"repeat_one": enabled, "playlist_repeat": 1 if enabled else 0})
 
             if act in (
                 IntentAction.VOLUME_SET,

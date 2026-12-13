@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 
-UI_VERSION = os.environ.get("POCOBOX_UI_VERSION", "14")
+UI_VERSION = os.environ.get("POCOBOX_UI_VERSION", "15")
 
 DISPLAY_MANIFEST = json.dumps(
     {
@@ -185,6 +185,16 @@ DISPLAY_HTML = r"""<!doctype html>
     display: flex; justify-content: space-between; align-items: center;
     font-size: 13px; color: var(--muted); margin-top: 8px;
     font-variant-numeric: tabular-nums;
+  }
+  .playback-options { display: inline-flex; align-items: center; gap: 8px; }
+  .repeat-toggle {
+    width: 34px; height: 30px; padding: 0; border-radius: 8px;
+    border: 1px solid transparent; background: transparent; color: var(--muted);
+    font-size: 19px; line-height: 1; cursor: pointer; touch-action: manipulation;
+  }
+  .repeat-toggle.active {
+    color: #4ade80; border-color: rgba(74, 222, 128, 0.45);
+    background: rgba(74, 222, 128, 0.14);
   }
 
   .controls {
@@ -650,6 +660,9 @@ DISPLAY_HTML = r"""<!doctype html>
   .yt-btn.mic {
     color: #7dd3fc; background: rgba(56, 189, 248, 0.22); border-color: rgba(56, 189, 248, 0.55);
   }
+  .yt-btn.active {
+    color: #4ade80; background: rgba(74, 222, 128, 0.18); border-color: rgba(74, 222, 128, 0.55);
+  }
   .yt-queue-badge {
     font-size: 13px; font-weight: 700; color: rgba(255, 255, 255, 0.85);
     background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.16);
@@ -739,6 +752,7 @@ DISPLAY_HTML = r"""<!doctype html>
         <button class="yt-btn" onclick="ytPrev(event)" aria-label="이전 영상">⏮</button>
         <button class="yt-btn primary" id="ytPlayBtn" onclick="ytToggle(event)" aria-label="재생/일시정지">⏸</button>
         <button class="yt-btn" onclick="ytNext(event)" aria-label="다음 영상">⏭</button>
+        <button class="yt-btn" id="ytRepeatBtn" onclick="ctrl('repeat_one')" aria-label="한 곡 반복" aria-pressed="false" title="한 곡 반복">🔂</button>
         <button class="yt-btn" onclick="ytVolumeBy(event, 5)" aria-label="유튜브 음량 높이기">+</button>
         <button class="yt-btn mic" onclick="triggerMic(event)" aria-label="음성 명령">🎙</button>
       </div>
@@ -767,7 +781,10 @@ DISPLAY_HTML = r"""<!doctype html>
           <div class="bar-bg"><div id="barFill" class="bar-fill"></div></div>
           <div class="times">
             <span id="timeElapsed">0:00</span>
-            <span id="volText">VOL --%</span>
+            <span class="playback-options">
+              <button type="button" class="repeat-toggle" id="repeatOneBtn" onclick="ctrl('repeat_one')" aria-label="한 곡 반복" aria-pressed="false" title="한 곡 반복">🔂</button>
+              <span id="volText">VOL --%</span>
+            </span>
             <span id="timeTotal">0:00</span>
           </div>
         </div>
@@ -798,6 +815,7 @@ DISPLAY_HTML = r"""<!doctype html>
 
   /* YouTube & Continuous K-Pop MV Player State */
   let ytActive = false;
+  let ytRepeatOne = false;
   let ytQueue = [];
   let ytIndex = 0;
   let ytControlsTimer = null;
@@ -927,6 +945,7 @@ DISPLAY_HTML = r"""<!doctype html>
     const v = document.createElement("video");
     v.id = "ytMseVideo";
     v.setAttribute("playsinline", "");
+    v.loop = ytRepeatOne;
     v.style.width = "100%";
     v.style.height = "100%";
     v.style.objectFit = "contain";
@@ -964,6 +983,7 @@ DISPLAY_HTML = r"""<!doctype html>
       if (playBtn) playBtn.textContent = "▶";
     });
     v.addEventListener("ended", () => {
+      if (ytRepeatOne) return;
       // Only the kiosk advances the shared queue; a second open display would
       // otherwise skip an extra video at every track boundary.
       if (ytActive && IS_KIOSK) ytNext(null, true);
@@ -1276,8 +1296,9 @@ DISPLAY_HTML = r"""<!doctype html>
     });
   }
 
-  function startYouTubePlayback(videos, startIndex, query, volume) {
+  function startYouTubePlayback(videos, startIndex, query, volume, repeatOne) {
     ytViewerBlocked = false;
+    ytRepeatOne = Boolean(repeatOne);
     startIndex = startIndex || 0;
     query = query || "kpop";
     ytQueue = videos || [];
@@ -1330,6 +1351,12 @@ DISPLAY_HTML = r"""<!doctype html>
     if (tEl) tEl.textContent = cur.title || (isClassic ? "클래식 명곡 연주" : "K-POP 뮤직비디오");
     if (sEl) sEl.textContent = isDirect ? (cur.category === "playlist" ? "플레이리스트 연속 재생" : "입력한 링크 재생") : (cur.artist ? (cur.artist + (isClassic ? " · 명품 연주 연속 재생" : " · K-POP 연속 재생")) : "연속 재생 중");
     if (qEl) qEl.textContent = "🔊 " + ytVolume + "% · " + (ytIndex + 1) + " / " + ytQueue.length;
+    const repeatBtn = document.getElementById("ytRepeatBtn");
+    if (repeatBtn) {
+      repeatBtn.classList.toggle("active", ytRepeatOne);
+      repeatBtn.setAttribute("aria-pressed", String(ytRepeatOne));
+      repeatBtn.title = ytRepeatOne ? "한 곡 반복 켜짐 (눌러서 해제)" : "한 곡 반복";
+    }
   }
 
   function ytGoTo(index, notify, icon) {
@@ -1433,6 +1460,7 @@ DISPLAY_HTML = r"""<!doctype html>
   function closeYouTube(e, notify) {
     if (e) e.stopPropagation();
     ytActive = false;
+    ytRepeatOne = false;
     clearTimeout(ytControlsTimer);
     ytDirectErrorCount = 0;
     ytMediaStartedOnce = false;
@@ -1733,6 +1761,10 @@ DISPLAY_HTML = r"""<!doctype html>
       } else if (ev.cmd === "prev") {
         if (typeof ev.index === "number") ytGoTo(ev.index, false, "⏮");
         else ytPrev(null, false);
+      } else if (ev.cmd === "repeat_one") {
+        ytRepeatOne = Boolean(ev.enabled);
+        if (isYtVideo()) ytVideoEl.loop = ytRepeatOne;
+        updateYtUi();
       }
       return;
     }
@@ -1812,6 +1844,8 @@ DISPLAY_HTML = r"""<!doctype html>
     } else if (action === "toggle") {
       const willPlay = (playbackState.mode !== "play");
       showArtFeedback(willPlay ? "▶" : "⏸");
+    } else if (action === "repeat_one") {
+      showArtFeedback("🔂");
     }
     try {
       await fetch("/display/control", {
@@ -1990,11 +2024,17 @@ DISPLAY_HTML = r"""<!doctype html>
       if (outBadge) outBadge.textContent = s.audio_output_label || "🔊 오디오";
       updateQuizBadge(s.quiz);
 
+      if (s.youtube && s.youtube.active) {
+        ytRepeatOne = Boolean(s.youtube.repeat_one);
+        if (isYtVideo()) ytVideoEl.loop = ytRepeatOne;
+        if (ytActive) updateYtUi();
+      }
+
       if (s.youtube && s.youtube.active && !ytActive && (IS_KIOSK || !ytViewerBlocked)) {
         if (s.youtube.videos && s.youtube.videos.length > 0) {
-          startYouTubePlayback(s.youtube.videos, s.youtube.index || 0, s.youtube.query || "kpop", s.youtube.volume);
+          startYouTubePlayback(s.youtube.videos, s.youtube.index || 0, s.youtube.query || "kpop", s.youtube.volume, s.youtube.repeat_one);
         } else if (s.youtube.current) {
-          startYouTubePlayback([s.youtube.current], s.youtube.index || 0, s.youtube.query || "kpop", s.youtube.volume);
+          startYouTubePlayback([s.youtube.current], s.youtube.index || 0, s.youtube.query || "kpop", s.youtube.volume, s.youtube.repeat_one);
         }
       } else if (s.youtube && !s.youtube.active && ytActive) {
         closeYouTube(null, false);
@@ -2012,6 +2052,11 @@ DISPLAY_HTML = r"""<!doctype html>
       document.getElementById("trackAlbum").textContent = hasTrack ? (np.album || "TIDAL") : "USB DAC 연결 시 자동 이어재생";
 
       document.getElementById("playBtn").textContent = (np.mode === "play") ? "⏸" : "▶";
+      const repeatOneBtn = document.getElementById("repeatOneBtn");
+      const repeatOne = Boolean(np.repeat_one);
+      repeatOneBtn.classList.toggle("active", repeatOne);
+      repeatOneBtn.setAttribute("aria-pressed", String(repeatOne));
+      repeatOneBtn.title = repeatOne ? "한 곡 반복 켜짐 (눌러서 해제)" : "한 곡 반복";
       isDacVolumeFixed = Boolean(s.dac_fixed_volume || s.audio_output_mode === "usb_dac" || np.digital_volume_control === 0 || np.use_volume_control === 0);
       const volDownBtn = document.getElementById("volDownBtn");
       const volUpBtn = document.getElementById("volUpBtn");

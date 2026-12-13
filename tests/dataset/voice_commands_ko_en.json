@@ -65,6 +65,18 @@
   {"id": "ctl_15", "category": "playback_control", "text": "아까 그 노래", "expected_action": "previous"},
   {"id": "ctl_16", "category": "playback_control", "text": "Previous track", "expected_action": "previous"},
 
+  {"id": "rep_01", "category": "single_track_repeat", "text": "한곡 무한 재생", "expected_action": "repeat_one", "expected_enabled": true},
+  {"id": "rep_02", "category": "single_track_repeat", "text": "한 곡 반복 재생해줘", "expected_action": "repeat_one", "expected_enabled": true},
+  {"id": "rep_03", "category": "single_track_repeat", "text": "현재 곡 반복 켜줘", "expected_action": "repeat_one", "expected_enabled": true},
+  {"id": "rep_04", "category": "single_track_repeat", "text": "이 노래 무한 반복해줘", "expected_action": "repeat_one", "expected_enabled": true},
+  {"id": "rep_05", "category": "single_track_repeat", "text": "반복 재생", "expected_action": "repeat_one", "expected_enabled": true},
+  {"id": "rep_06", "category": "single_track_repeat", "text": "repeat this song", "expected_action": "repeat_one", "expected_enabled": true},
+  {"id": "rep_07", "category": "single_track_repeat", "text": "loop this track", "expected_action": "repeat_one", "expected_enabled": true},
+  {"id": "rep_08", "category": "single_track_repeat", "text": "한 곡 반복 해제", "expected_action": "repeat_one", "expected_enabled": false},
+  {"id": "rep_09", "category": "single_track_repeat", "text": "반복 재생 꺼줘", "expected_action": "repeat_one", "expected_enabled": false},
+  {"id": "rep_10", "category": "single_track_repeat", "text": "turn off repeat", "expected_action": "repeat_one", "expected_enabled": false},
+  {"id": "rep_11", "category": "single_track_repeat", "text": "repeat off", "expected_action": "repeat_one", "expected_enabled": false},
+
   {"id": "vol_01", "category": "volume_control", "text": "볼륨 50으로 해줘", "expected_action": "volume_set", "expected_volume": 50},
   {"id": "vol_02", "category": "volume_control", "text": "볼륨 삼십오로 맞춰줘", "expected_action": "volume_set", "expected_volume": 35},
   {"id": "vol_03", "category": "volume_control", "text": "음량 백으로 올려", "expected_action": "volume_up"},

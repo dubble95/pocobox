@@ -18,6 +18,7 @@ class IntentAction(str, Enum):
     RESUME = "resume"
     NEXT = "next"
     PREVIOUS = "previous"
+    REPEAT_ONE = "repeat_one"
     QUEUE_NEXT = "queue_next"
     VOLUME_SET = "volume_set"
     VOLUME_UP = "volume_up"
@@ -45,6 +46,7 @@ class VoiceIntent:
     search_type: str = "any"
     volume: int | None = None
     delta: int | None = None
+    enabled: bool | None = None
     confidence: float = 1.0
     provider: str = "rule"
     wake_word_detected: bool = False
@@ -86,6 +88,7 @@ class VoiceIntent:
             search_type=self.search_type,
             volume=self.volume,
             delta=self.delta,
+            enabled=self.enabled,
             confidence=self.confidence,
             provider=self.provider,
             wake_word_detected=self.wake_word_detected,

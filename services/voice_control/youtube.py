@@ -1101,6 +1101,7 @@ class YouTubePlaybackManager:
         self.index: int = 0
         self.volume: int = 100
         self.muted: bool = False
+        self.repeat_one: bool = False
 
     def load_queue(
         self,
@@ -1114,6 +1115,7 @@ class YouTubePlaybackManager:
         self.index = max(0, min(len(self.queue) - 1, start_index)) if self.queue else 0
         self.active = bool(self.queue)
         self.playing = bool(self.queue)
+        self.repeat_one = False
         cur = self.current_video()
         return {
             "ok": True,
@@ -1159,6 +1161,10 @@ class YouTubePlaybackManager:
     def stop(self) -> None:
         self.active = False
         self.playing = False
+        self.repeat_one = False
+
+    def set_repeat_one(self, enabled: bool) -> None:
+        self.repeat_one = bool(enabled)
 
     def insert_next(self, video: dict[str, Any]) -> int:
         """Insert a video immediately after the current video in queue (or at end)."""
@@ -1178,6 +1184,7 @@ class YouTubePlaybackManager:
             "index": self.index,
             "total": len(self.queue),
             "volume": self.volume,
+            "repeat_one": self.repeat_one,
             "current": cur,
             "videos": list(self.queue),
         }

@@ -59,7 +59,7 @@ ssh pocobox 'sudo systemctl restart pocobox-voice.service'
 
 ### 3.2 음성 명령 호출 방법 (4가지)
 1. **상시 핸즈프리 음성 대기 (기본 ON)**: 화면을 건드리지 않고 바로 **"포코야 아이유 밤편지 틀어줘"**, **"포코야 다음 곡"**, **"포코야 볼륨 50으로 해줘"** 처럼 호출어(`포코` / `포코야` / `포코박스` / `Hey Poco`)와 함께 말씀하시면 자동 감지(적응형 VAD + 0.5초 프리롤) 후 실행됩니다!
-2. **화면 Now Playing 키오스크 터치 버튼**: 항상 켜져 있는 화면 하단의 **🎙 버튼**을 누르면 호출어 없이 바로 명령 가능 (이전/재생·일시정지/다음/볼륨/LMS 이동 버튼도 함께 제공)
+2. **화면 Now Playing 키오스크 터치 버튼**: 항상 켜져 있는 화면 하단의 **🎙 버튼**을 눌러 호출어 없이 바로 명령 가능 (이전/재생·일시정지/다음/볼륨/LMS 이동 버튼도 함께 제공). 진행 표시줄의 **🔂 버튼**을 눌러 현재 곡 무한 반복을 켜거나 끌 수 있으며, YouTube 재생 컨트롤에서도 같은 버튼을 제공합니다.
 3. **물리 버튼 트리거**: POCO F1의 **볼륨 업(+) 버튼을 0.7초 이상 길게 누름** → 시작 알림음(차임) 후 호출어 없이 바로 명령 가능
 4. **CLI / HTTP API (Mac 또는 `pocobox` 터미널)**:
 
@@ -79,6 +79,8 @@ ssh pocobox 'sudo systemctl restart pocobox-voice.service'
    ssh pocobox 'pocobox-voice say "마이믹스 틀어줘"'
    ssh pocobox 'pocobox-voice say "볼륨 50으로 해줘"'
    ssh pocobox 'pocobox-voice say "다음 곡"'
+   ssh pocobox 'pocobox-voice say "한곡 무한 재생"'
+   ssh pocobox 'pocobox-voice say "한 곡 반복 해제"'
    ssh pocobox 'pocobox-voice say "잠깐 멈춰줘"'
 
    # 마이크 1회 녹음 트리거

@@ -2,6 +2,10 @@
 
 PocoBox의 완료된 작업 기록입니다.
 
+## 2026-12-13
+
+- [x] [완료 2026-12-13] 한 곡 무한 반복 재생 추가 — LMS 표준 `playlist repeat 1` 모드로 현재 곡을 반복하고, **"한곡 무한 재생"**, **"한 곡 반복 해제"** 등 한국어·영어 음성 명령을 로컬 규칙 Fast-Path에 추가했다. Now Playing 진행 표시줄과 YouTube 컨트롤에 🔂 토글 및 활성 상태 표시를 추가했으며, 브라우저 YouTube 재생은 현재 영상을 반복하고 LMS 오디오 폴백은 LMS 반복 상태를 공유한다. 음성 ACK, LLM/로컬 SLM 의도 스키마, dry-run, 사용 문서와 신규 회귀 14건을 보강했다. 전체 오프라인 308건 OK(skip 3).
+
 ## 2026-12-12
 
 - [x] [완료 2026-12-12] TODO-2026-12-12 (V23) YouTube 신선 스트림 1회 재시도 복구 — 실제 403 로그에서 video/audio의 연속 MSE 오류가 같은 영상의 재시도 ID를 소비해 fresh resolve 전에 LMS 오디오 폴백이 실행되는 원인을 확인했다. 재시도 pending 동안 중복 track 오류는 억제하고, 신선 스트림 자체 실패 시 기존 폴백은 유지하도록 최소 수정했다. 운영 코드에서 실제 `android_sdkless` 403/502 재현 후 `ios_producer`로 cache-miss 재해석(3,804.2ms), video/audio 206, kiosk 연속 재생과 다음 곡 진행을 확인했으며 보조 viewer는 전역 백엔드·큐에 간섭하지 않았다. 별도 mid-stream 검증에서는 34.3초에서 복구 후 같은 위치부터 재개됐다. 동일 영상 client별 5회 cold resolve(총 15회) p50/p95는 3,718.4/4,026.6ms였고 시작·42.5초 위치 video/audio Range fetch 60/60이 206이었다. resolve cache hit/miss·client·지연·upstream 상태와 재시도 재개 위치 진단을 추가했다. 전체 오프라인 305건 OK(skip 3), 라이브 E2E 3/3, 커밋 `6eaea6b` main push·배포 완료. 상세 결과는 `docs/reports/pipeline-research-2026-12-12-youtube-retry.md`에 기록했다.

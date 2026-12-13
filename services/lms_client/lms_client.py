@@ -289,6 +289,7 @@ class LMSClient:
                     if not coverid:
                         coverid = vid
 
+        playlist_repeat = int(st.get("playlist repeat", 0) or 0)
         duration = float(
             st.get("duration")
             or track.get("duration")
@@ -304,6 +305,8 @@ class LMSClient:
             "digital_volume_control": int(st.get("digital_volume_control", 1) or 0),
             "use_volume_control": int(st.get("use_volume_control", 1) or 0),
             "playlist_tracks": int(st.get("playlist_tracks", 0) or 0),
+            "playlist_repeat": playlist_repeat,
+            "repeat_one": playlist_repeat == 1,
             "time": float(st.get("time", 0) or 0),
             "duration": duration,
             "title": str(title),
@@ -331,6 +334,10 @@ class LMSClient:
 
     def prev_track(self, player_id: str) -> dict[str, Any]:
         return self.call(player_id, ["playlist", "index", "-1"])
+
+    def set_repeat(self, player_id: str, mode: int | bool) -> dict[str, Any]:
+        repeat_mode = max(0, min(2, int(mode)))
+        return self.call(player_id, ["playlist", "repeat", repeat_mode])
 
     def get_volume(self, player_id: str) -> int:
         res = self.call(player_id, ["mixer", "volume", "?"])

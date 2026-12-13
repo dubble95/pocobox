@@ -52,13 +52,14 @@ Listen to the audio (or read the text) and return ONLY a valid JSON object match
   "transcript": "<exact spoken words only; empty string if only instrumental/noise>",
   "is_music_only": false,
   "wake_word_detected": true,
-  "action": "play_search | play_mix | play_favorite | pause | resume | next | previous | queue_next | volume_set | volume_up | volume_down | mute | unmute | now_playing | answer_qa | weather | start_quiz | stop_quiz | unknown",
+  "action": "play_search | play_mix | play_favorite | pause | resume | next | previous | repeat_one | queue_next | volume_set | volume_up | volume_down | mute | unmute | now_playing | answer_qa | weather | start_quiz | stop_quiz | unknown",
   "query": "<primary TIDAL-friendly search query for play_search, or requested city/region for weather (empty string for default device location), else empty string>",
   "display_query": "<for play_search ONLY: natural corrected Korean/spoken song or artist name to read aloud in confirmation (fixing obvious ASR typos like '잘코스키 피아노 협주 일번' -> '차이코프스키 피아노 협주곡 1번'), else empty string>",
   "fallback_queries": ["<alternative query 1>", "<original Korean query>"],
   "search_type": "track | artist | album | playlist | any",
   "volume": null,
   "delta": null,
+  "enabled": null,
   "answer": "<for answer_qa ONLY: concise, friendly spoken Korean answer in 1-2 short sentences (plain text, no markdown/bullets/emojis); else empty string>",
   "confidence": 0.95
 }
@@ -72,12 +73,14 @@ Rules:
 - For Korean artists/songs/classical works, ALWAYS fix obvious speech-recognition (ASR) mis-hearings (e.g. "잘코스키 피아노 협주 일번 틀어줘" -> query: "Tchaikovsky Piano Concerto No. 1", display_query: "차이코프스키 피아노 협주곡 1번"; "쇼핑 녹턴 틀어줘" -> query: "Chopin Nocturne", display_query: "쇼팽 녹턴"). Put the official TIDAL English/canonical name in "query", the natural spoken Korean title in "display_query", and Korean/shorter variants in "fallback_queries" (e.g. "포코야 아이유 밤편지 틀어줘" -> query: "IU Through the Night", display_query: "아이유 밤편지", fallback_queries: ["밤편지", "IU"]).
 - For playback controls (pause, resume, next, previous, volume_set/up/down, mute, unmute, now_playing), set query and answer to "".
 - For volume_up use positive delta (default 10), for volume_down use negative delta (default -10), for volume_set set volume 0..100.
+- Use action="repeat_one" with enabled=true to repeat the current song indefinitely, or enabled=false to turn repeat off.
 - Return pure JSON only, no markdown fences."""
 
 
-_LOCAL_SLM_GBNF = r'''root ::= "{" ws "\"action\":" ws action ("," ws "\"query\":" ws string)? ("," ws "\"answer\":" ws string)? ws "}"
-action ::= "\"play_search\"" | "\"play_mix\"" | "\"now_playing\"" | "\"pause\"" | "\"resume\"" | "\"next\"" | "\"previous\"" | "\"queue_next\"" | "\"volume_up\"" | "\"volume_down\"" | "\"weather\"" | "\"answer_qa\"" | "\"unknown\""
+_LOCAL_SLM_GBNF = r'''root ::= "{" ws "\"action\":" ws action ("," ws "\"query\":" ws string)? ("," ws "\"answer\":" ws string)? ("," ws "\"enabled\":" ws boolean)? ws "}"
+action ::= "\"play_search\"" | "\"play_mix\"" | "\"now_playing\"" | "\"pause\"" | "\"resume\"" | "\"next\"" | "\"previous\"" | "\"repeat_one\"" | "\"queue_next\"" | "\"volume_up\"" | "\"volume_down\"" | "\"weather\"" | "\"answer_qa\"" | "\"unknown\""
 string ::= "\"" ([^"\\] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F]))* "\""
+boolean ::= "true" | "false"
 ws ::= [ \t\n\r]*
 '''
 
@@ -211,6 +214,7 @@ def _intent_from_llm_payload(
         search_type=str(payload.get("search_type") or "any").lower(),
         volume=payload.get("volume"),
         delta=payload.get("delta"),
+        enabled=payload.get("enabled") if isinstance(payload.get("enabled"), bool) else None,
         confidence=float(payload.get("confidence", 0.9)),
         provider=provider,
         wake_word_detected=wake_detected,
@@ -638,12 +642,13 @@ class HybridVoiceInterpreter:
         url = f"{self.local_llm_url}/v1/chat/completions"
         system_content = (
             "You are the voice intent parser for PocoBox music player. "
-            "Output JSON only: {\"action\": \"play_search\"|\"play_mix\"|\"now_playing\"|\"pause\"|\"resume\"|\"next\"|\"previous\"|\"volume_up\"|\"volume_down\"|\"weather\"|\"answer_qa\"|\"unknown\", "
-            "\"query\": \"...\", \"answer\": \"...\"}.\n"
+            "Output JSON only: {\"action\": \"play_search\"|\"play_mix\"|\"now_playing\"|\"pause\"|\"resume\"|\"next\"|\"previous\"|\"repeat_one\"|\"volume_up\"|\"volume_down\"|\"weather\"|\"answer_qa\"|\"unknown\", "
+            "\"query\": \"...\", \"answer\": \"...\", \"enabled\": true|false}.\n"
             "Rules:\n"
             "- play_search: user asks to play music/song (clean title/artist only, strip ~틀어줘, ~재생해).\n"
             "- play_mix: user asks to play continuous mix or playlist.\n"
             "- now_playing: user asks what song is playing (지금 무슨 노래야, 이 곡 뭐야).\n"
+            "- repeat_one: repeat the current song (enabled=true) or disable repeat (enabled=false).\n"
             "- weather: user asks about weather forecast (extract city name into query).\n"
             "- answer_qa: user asks a factual question; provide a concise Korean spoken answer.\n"
             "- unknown: non-command statements, chat, or irrelevant speech.\n"

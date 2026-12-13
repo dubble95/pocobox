@@ -453,11 +453,15 @@ class TestYouTubeCatalogAndPlaybackManager(unittest.TestCase):
         self.assertEqual(len(d["videos"]), 3)
         self.assertEqual(d["index"], 1)
 
+        mgr.set_repeat_one(True)
+        self.assertTrue(mgr.to_dict()["repeat_one"])
+
         # Pause & stop
         mgr.set_playing(False)
         self.assertFalse(mgr.playing)
         mgr.stop()
         self.assertFalse(mgr.active)
+        self.assertFalse(mgr.repeat_one)
 
 
 class TestYouTubeExecutorIntegration(unittest.TestCase):
@@ -515,6 +519,11 @@ class TestYouTubeExecutorIntegration(unittest.TestCase):
         res_pause = executor.execute(VoiceIntent(action=IntentAction.PAUSE))
         self.assertTrue(res_pause.ok)
         self.assertIn(IntentAction.PAUSE, handled_actions)
+
+        # REPEAT_ONE intent while YouTube is active must not change hidden LMS state.
+        res_repeat = executor.execute(VoiceIntent(action=IntentAction.REPEAT_ONE, enabled=True))
+        self.assertTrue(res_repeat.ok)
+        self.assertIn(IntentAction.REPEAT_ONE, handled_actions)
 
         # NOW_PLAYING intent while YouTube is active -> routed to YouTube handler!
         res_np = executor.execute(VoiceIntent(action=IntentAction.NOW_PLAYING))
@@ -586,6 +595,37 @@ class TestDaemonYouTubeEndpointsAndState(unittest.TestCase):
         self.assertTrue(res_stop.ok)
         self.assertFalse(self.ctrl.youtube.active)
         self.assertFalse(self.ctrl.display_state()["display"]["youtube_active"])
+
+    def test_repeat_one_control_targets_active_youtube_video(self) -> None:
+        self.ctrl.youtube_lms_active = False
+        self.ctrl.youtube.load_queue([{"id": "dQw4w9WgXcQ", "title": "Test"}], query="direct")
+        try:
+            with mock.patch.object(self.ctrl.events, "publish") as mock_publish:
+                dry = self.ctrl.handle_youtube_intent(
+                    VoiceIntent(action=IntentAction.REPEAT_ONE, enabled=True),
+                    dry_run=True,
+                )
+                self.assertTrue(dry.ok)
+                self.assertFalse(self.ctrl.youtube.repeat_one)
+
+                enabled = self.ctrl.display_control("repeat_one")
+                self.assertTrue(enabled["ok"])
+                self.assertTrue(enabled["repeat_one"])
+                self.assertTrue(self.ctrl.youtube.repeat_one)
+                repeat_event = next(
+                    call.args[0]
+                    for call in mock_publish.call_args_list
+                    if call.args[0].get("cmd") == "repeat_one"
+                )
+                self.assertTrue(repeat_event["enabled"])
+
+                disabled = self.ctrl.handle_youtube_intent(
+                    VoiceIntent(action=IntentAction.REPEAT_ONE, enabled=False)
+                )
+                self.assertTrue(disabled.ok)
+                self.assertFalse(self.ctrl.youtube.repeat_one)
+        finally:
+            self.ctrl.youtube.stop()
 
     def test_direct_url_playback_uses_lms_without_iframe_or_search(self) -> None:
         intent = parse_command("https://www.youtube.com/watch?v=BqGTb4ZFAS8&list=RDpgYEJHJXFB4&index=2")

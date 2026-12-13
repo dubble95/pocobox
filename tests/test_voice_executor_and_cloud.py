@@ -90,6 +90,7 @@ class FakeLMSClient(LMSClient):
         self.volume = 50
         self.muted = False
         self.mode = "stop"
+        self.repeat = 0
         self.fail_play = False
         self.played_items: list[str] = []
         self.commands: list[tuple[str, list]] = []
@@ -112,6 +113,9 @@ class FakeLMSClient(LMSClient):
             return {}
         if command[0] == "playlist" and command[1] == "index":
             return {}
+        if command[0] == "playlist" and command[1] == "repeat":
+            self.repeat = int(command[2])
+            return {}
         if command[0] == "mixer" and command[1] == "volume":
             if command[2] == "?":
                 return {"_volume": self.volume}
@@ -127,6 +131,7 @@ class FakeLMSClient(LMSClient):
                 "power": 1,
                 "mixer volume": self.volume,
                 "playlist_tracks": 1,
+                "playlist repeat": self.repeat,
                 "playlist_loop": [{"title": "Through the Night", "artist": "IU", "album": "Palette"}],
             }
         if command[0] == "favorites" and command[1] == "items":
@@ -634,6 +639,36 @@ class TestVoiceExecutorAndCloud(unittest.TestCase):
         neg = executor.execute(parse_command("오늘 점심 뭐 먹지?"))
         self.assertFalse(neg.ok)
         self.assertEqual(neg.action, IntentAction.UNKNOWN.value)
+
+    def test_single_track_repeat_voice_commands_and_toggle(self) -> None:
+        lms = FakeLMSClient()
+        executor = VoiceExecutor(lms)
+
+        intent = parse_command("한곡 무한 재생")
+        self.assertEqual(intent.action, IntentAction.REPEAT_ONE)
+        self.assertTrue(intent.enabled)
+        self.assertEqual(format_command_ack(intent), "네, 현재 곡을 계속 반복할게요.")
+        res = executor.execute(intent)
+        self.assertTrue(res.ok)
+        self.assertTrue(res.details["repeat_one"])
+        self.assertEqual(lms.repeat, 1)
+        self.assertTrue(lms.now_playing("02:70:6f:63:6f:01")["repeat_one"])
+
+        toggle = executor.execute(VoiceIntent(action=IntentAction.REPEAT_ONE))
+        self.assertTrue(toggle.ok)
+        self.assertFalse(toggle.details["repeat_one"])
+        self.assertEqual(lms.repeat, 0)
+
+        lms.repeat = 1
+        off_intent = parse_command("반복 재생 꺼줘")
+        self.assertFalse(off_intent.enabled)
+        self.assertEqual(format_command_ack(off_intent), "네, 한 곡 반복을 해제할게요.")
+        self.assertTrue(executor.execute(off_intent).ok)
+        self.assertEqual(lms.repeat, 0)
+
+        dry_run = executor.execute(intent, dry_run=True)
+        self.assertTrue(dry_run.ok)
+        self.assertEqual(lms.repeat, 0)
 
     def test_dac_mode_volume_controls_disabled_and_explains(self) -> None:
         lms = FakeLMSClient()

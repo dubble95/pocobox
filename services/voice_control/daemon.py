@@ -1980,6 +1980,10 @@ class VoiceController:
                 res = self.handle_youtube_intent(VoiceIntent(action=IntentAction.PREVIOUS))
                 self._wake_display(15.0)
                 return {"ok": res.ok, "action": action, "message": res.message}
+            if action == "repeat_one":
+                res = self.handle_youtube_intent(VoiceIntent(action=IntentAction.REPEAT_ONE))
+                self._wake_display(15.0)
+                return {"ok": res.ok, "action": action, "repeat_one": self.youtube.repeat_one, "message": res.message}
             if action in ("vol_up", "vol_down"):
                 if self.is_dac_mode():
                     return {"ok": False, "error": "DAC 모드에서는 볼륨이 100%로 고정되어 있습니다.", "fixed": True}
@@ -1999,6 +2003,11 @@ class VoiceController:
         elif action == "prev":
             res = self.lms.prev_track(player_id)
             log.info("Display control prev_track result: %s", res)
+        elif action == "repeat_one":
+            enabled = not bool(self.lms.now_playing(player_id).get("repeat_one"))
+            self.lms.set_repeat(player_id, 1 if enabled else 0)
+            self._wake_display(15.0)
+            return {"ok": True, "action": action, "repeat_one": enabled}
         elif action in ("vol_up", "vol_down"):
             if self.is_dac_mode():
                 return {"ok": False, "error": "DAC 모드에서는 볼륨이 100%로 고정되어 있습니다.", "fixed": True}
@@ -2233,6 +2242,12 @@ class VoiceController:
             elif act == IntentAction.PREVIOUS:
                 self.lms.prev_track(player_id)
                 message = "이전 유튜브 영상으로 돌아갑니다."
+            elif act == IntentAction.REPEAT_ONE:
+                enabled = intent.enabled
+                if enabled is None:
+                    enabled = not bool(self.lms.now_playing(player_id).get("repeat_one"))
+                self.lms.set_repeat(player_id, 1 if enabled else 0)
+                message = "현재 유튜브 영상을 계속 반복합니다." if enabled else "한 곡 반복을 해제했습니다."
             elif act == IntentAction.NOW_PLAYING:
                 info = self.lms.now_playing(player_id)
                 return ExecutionResult(
@@ -2383,9 +2398,26 @@ class VoiceController:
             IntentAction.RESUME,
             IntentAction.NEXT,
             IntentAction.PREVIOUS,
+            IntentAction.REPEAT_ONE,
             IntentAction.NOW_PLAYING,
         ):
             return self._handle_lms_youtube_control(intent, dry_run)
+
+        if act == IntentAction.REPEAT_ONE:
+            enabled = not self.youtube.repeat_one if intent.enabled is None else intent.enabled
+            if dry_run:
+                return ExecutionResult(ok=True, action=act, message="유튜브 한 곡 반복 확인(dry-run)")
+            self.youtube.set_repeat_one(enabled)
+            self.events.publish({"type": "youtube_cmd", "cmd": "repeat_one", "enabled": enabled, "ts": time.time()})
+            message = "현재 유튜브 영상을 계속 반복합니다." if enabled else "한 곡 반복을 해제했습니다."
+            return ExecutionResult(
+                ok=True,
+                action=act,
+                message=message,
+                intent=intent.to_dict(),
+                details={"repeat_one": enabled},
+                latency_ms=round((time.monotonic() - t0) * 1000.0, 1),
+            )
 
         if act == IntentAction.QUEUE_NEXT:
             if dry_run:
@@ -2480,6 +2512,7 @@ class VoiceController:
             "title": title,
             "artist": artist,
             "album": album,
+            "repeat_one": self.youtube.repeat_one,
             "coverid": vid,
             "artwork_url": thumb,
             "category": cur.get("category", "kpop"),

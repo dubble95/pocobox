@@ -73,6 +73,12 @@ class TestVoiceIntentDataset(unittest.TestCase):
                         f"[{cid}] '{text}': expected delta={case['expected_delta']} got={intent.delta}"
                     )
 
+            if "expected_enabled" in case:
+                if intent.enabled != case["expected_enabled"]:
+                    failures.append(
+                        f"[{cid}] '{text}': expected enabled={case['expected_enabled']} got={intent.enabled}"
+                    )
+
             if "expected_wake" in case:
                 if intent.wake_word_detected != case["expected_wake"]:
                     failures.append(

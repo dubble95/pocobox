@@ -152,7 +152,7 @@ print(JSON.stringify({{before:JSON.parse(before),duringVisible:JSON.parse(during
         self.assertEqual(result["intervals"], 2)
 
     def test_display_is_fullscreen_without_persistent_bars(self) -> None:
-        self.assertEqual(UI_VERSION, "14")
+        self.assertEqual(UI_VERSION, "15")
         self.assertIn('viewport-fit=cover', DISPLAY_HTML)
         self.assertIn('apple-mobile-web-app-capable', DISPLAY_HTML)
         self.assertIn('apple-mobile-web-app-status-bar-style', DISPLAY_HTML)
@@ -172,6 +172,15 @@ print(JSON.stringify({{before:JSON.parse(before),duringVisible:JSON.parse(during
         self.assertIn(".btn.mic::after", DISPLAY_HTML)
         self.assertIn("triggerMic", DISPLAY_HTML)
         self.assertIn("micTriggerBusy", DISPLAY_HTML)
+        # Single-track repeat toggle and LMS repeat state are visible and accessible
+        self.assertIn('id="repeatOneBtn"', DISPLAY_HTML)
+        self.assertIn("ctrl('repeat_one')", DISPLAY_HTML)
+        self.assertIn('setAttribute("aria-pressed", String(repeatOne))', DISPLAY_HTML)
+        self.assertIn('classList.toggle("active", repeatOne)', DISPLAY_HTML)
+        self.assertIn('id="ytRepeatBtn"', DISPLAY_HTML)
+        self.assertIn("v.loop = ytRepeatOne", DISPLAY_HTML)
+        self.assertIn("if (ytRepeatOne) return;", DISPLAY_HTML)
+        self.assertIn('ev.cmd === "repeat_one"', DISPLAY_HTML)
         # No persistent topbar or footer status bars
         self.assertNotIn('class="topbar"', DISPLAY_HTML)
         self.assertNotIn('class="footer"', DISPLAY_HTML)
@@ -359,6 +368,7 @@ print(JSON.stringify({{
             "power": 1,
             "mixer volume": 82,
             "playlist_tracks": 1,
+            "playlist repeat": 1,
             "time": 42.5,
             "current_title": "Live Radio Fallback Title",
             "playlist_loop": [],
@@ -378,7 +388,13 @@ print(JSON.stringify({{
         self.assertEqual(np["album"], "Remote Album")
         self.assertEqual(np["coverid"], "-999")
         self.assertEqual(np["duration"], 245.0)
+        self.assertEqual(np["playlist_repeat"], 1)
+        self.assertTrue(np["repeat_one"])
         self.assertIn("imageproxy", np["artwork_url"])
+
+        with mock.patch.object(client, "call", return_value={}) as mock_call:
+            client.set_repeat("02:70:6f:63:6f:01", 0)
+        mock_call.assert_called_once_with("02:70:6f:63:6f:01", ["playlist", "repeat", 0])
 
         # Fallback to current_title when both playlist_loop and remoteMeta lack title
         fake_status_minimal = {
@@ -392,6 +408,8 @@ print(JSON.stringify({{
         with mock.patch.object(client, "player_status", return_value=fake_status_minimal):
             np2 = client.now_playing("02:70:6f:63:6f:01")
         self.assertEqual(np2["title"], "Stream Name")
+        self.assertEqual(np2["playlist_repeat"], 0)
+        self.assertFalse(np2["repeat_one"])
 
     def test_autorotate_orientation_parsing_and_mapping(self) -> None:
         spec = importlib.util.spec_from_file_location(
@@ -649,6 +667,27 @@ class DisplayBacklightTests(unittest.TestCase):
         self.assertFalse(res_bad["ok"])
         self.assertIn("Unknown control action", res_bad["error"])
 
+
+    def test_display_control_toggles_single_track_repeat(self) -> None:
+        from voice_control.daemon import VoiceController
+
+        with mock.patch.dict(os.environ, {"CONTINUOUS_LISTEN": "0", "LOCAL_STT_URL": ""}, clear=False):
+            with mock.patch("voice_control.daemon.get_internal_speaker_volume", return_value=85):
+                ctrl = VoiceController()
+
+        ctrl.lms = mock.MagicMock()
+        ctrl.lms.resolve_player_id.return_value = "02:70:6f:63:6f:01"
+        ctrl.lms.now_playing.return_value = {"mode": "play", "title": "Test", "repeat_one": False}
+        enabled = ctrl.display_control("repeat_one")
+        self.assertTrue(enabled["ok"])
+        self.assertTrue(enabled["repeat_one"])
+        ctrl.lms.set_repeat.assert_called_once_with("02:70:6f:63:6f:01", 1)
+
+        ctrl.lms.now_playing.return_value = {"mode": "play", "title": "Test", "repeat_one": True}
+        disabled = ctrl.display_control("repeat_one")
+        self.assertTrue(disabled["ok"])
+        self.assertFalse(disabled["repeat_one"])
+        ctrl.lms.set_repeat.assert_called_with("02:70:6f:63:6f:01", 0)
 
     def test_rotate_display_persists_lock_across_reboots(self) -> None:
         """UI rotation must persist to a non-tmpfs lock so it survives reboots."""

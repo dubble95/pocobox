@@ -140,6 +140,28 @@ _EN_QUEUE_SUFFIX_RE = re.compile(
     re.IGNORECASE,
 )
 
+_REPEAT_ONE_ON_RE = re.compile(
+    r"(?:"
+    r"(?:(?:한\s*곡(?:만)?|현재\s*(?:곡|노래|트랙)|지금\s*(?:곡|노래|트랙)|이\s*(?:곡|노래|트랙))\s*)?"
+    r"(?:(?:무한\s*)?반복(?:\s*재생)?|무한\s*재생)"
+    r"(?:\s*(?:해\s*줘|해줘|해\s*주세요|시작해\s*줘|시작해|켜\s*줘|켜줘|켜))?"
+    r"|repeat(?:\s+one|\s+this\s+(?:song|track))?"
+    r"|loop\s+this\s+(?:song|track)"
+    r"|(?:turn\s+on|enable)\s+(?:single[-\s]*track\s+)?repeat(?:\s+one)?"
+    r")",
+    re.IGNORECASE,
+)
+_REPEAT_ONE_OFF_RE = re.compile(
+    r"(?:"
+    r"(?:(?:한\s*곡(?:만)?|현재\s*(?:곡|노래|트랙)|지금\s*(?:곡|노래|트랙)|이\s*(?:곡|노래|트랙))\s*)?"
+    r"(?:(?:무한\s*)?반복(?:\s*재생)?|무한\s*재생)"
+    r"\s*(?:해제|꺼\s*줘|꺼줘|꺼|끄\s*줘|끄줘|끄기|그만|중지)"
+    r"|(?:turn\s+off|disable|stop)\s+(?:single[-\s]*track\s+)?repeat(?:\s+one)?"
+    r"|repeat\s+off"
+    r")",
+    re.IGNORECASE,
+)
+
 
 def _detect_language(text: str) -> str:
     has_ko = bool(re.search(r"[가-힣]", text))
@@ -234,6 +256,22 @@ def parse_command(raw_text: str, context: Any | None = None) -> VoiceIntent:
             quiz_topic=topic,
             quiz_count=count,
             confidence=0.98,
+            wake_word_detected=wake_detected,
+            language=lang,
+        )
+
+    # 0.5 Single-track repeat (before generic resume/play parsing)
+    repeat_one_enabled: bool | None = None
+    if _REPEAT_ONE_OFF_RE.fullmatch(low):
+        repeat_one_enabled = False
+    elif _REPEAT_ONE_ON_RE.fullmatch(low):
+        repeat_one_enabled = True
+    if repeat_one_enabled is not None:
+        return VoiceIntent(
+            action=IntentAction.REPEAT_ONE,
+            raw_text=raw_text,
+            enabled=repeat_one_enabled,
+            confidence=0.99,
             wake_word_detected=wake_detected,
             language=lang,
         )
