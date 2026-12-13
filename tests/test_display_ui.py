@@ -72,6 +72,11 @@ class DisplayUITests(unittest.TestCase):
         self.assertIn('id="npProgress"', DASHBOARD_HTML)
         self.assertIn('id="npTime"', DASHBOARD_HTML)
         self.assertIn("updateNowPlayingProgress(np);", DASHBOARD_HTML)
+        # Dashboard Now Playing repeat toggle
+        self.assertIn('id="npRepeatBtn"', DASHBOARD_HTML)
+        self.assertIn("onclick=\"ctrl('repeat_one')\"", DASHBOARD_HTML)
+        self.assertIn('classList.toggle("active", repeatOne)', DASHBOARD_HTML)
+        self.assertIn('setAttribute("aria-pressed", String(repeatOne))', DASHBOARD_HTML)
         if not os.path.exists(_JSC_PATH):
             self.skipTest("JavaScriptCore unavailable")
         js = _extract_script(DASHBOARD_HTML)

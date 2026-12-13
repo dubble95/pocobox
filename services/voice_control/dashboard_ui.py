@@ -59,6 +59,14 @@ DASHBOARD_HTML = r"""<!doctype html>
   .stat .label { font-size: 11px; color: var(--muted); }
   .stat .val { font-size: 18px; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+  .repeat-btn {
+    padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border);
+    background: #1e293b; color: var(--muted); font-weight: 700; font-size: 14px; cursor: pointer;
+  }
+  .repeat-btn.active {
+    color: #4ade80; border-color: rgba(74, 222, 128, 0.55);
+    background: rgba(74, 222, 128, 0.14);
+  }
   input[type="text"], select {
     flex: 1; min-width: 180px; padding: 10px 12px; border-radius: 10px;
     border: 1px solid var(--border); background: #0b0f19; color: var(--fg); font-size: 14px;
@@ -192,6 +200,7 @@ DASHBOARD_HTML = r"""<!doctype html>
         <button onclick="ctrl('prev')">⏮ 이전</button>
         <button class="primary" onclick="ctrl('toggle')">⏯ 재생/정지</button>
         <button onclick="ctrl('next')">⏭ 다음</button>
+        <button class="repeat-btn" id="npRepeatBtn" onclick="ctrl('repeat_one')" aria-label="한 곡 반복" aria-pressed="false" title="한 곡 반복">🔂 반복</button>
         <button onclick="ctrl('vol_down')">🔉 −5</button>
         <button onclick="ctrl('vol_up')">🔊 +5</button>
       </div>
@@ -491,6 +500,13 @@ DASHBOARD_HTML = r"""<!doctype html>
       const volLabel = isDacFixed ? "DAC 100% (고정)" : ("VOL " + (np.volume ?? 0) + "%");
       const modeLabel = isYt ? (np.mode === "play" ? "YouTube 재생 중" : "YouTube 일시정지") : (np.mode || "stop");
       document.getElementById("npStatus").textContent = modeLabel + " · " + volLabel;
+      const npRepeatBtn = document.getElementById("npRepeatBtn");
+      const repeatOne = Boolean(np.repeat_one);
+      if (npRepeatBtn) {
+        npRepeatBtn.classList.toggle("active", repeatOne);
+        npRepeatBtn.setAttribute("aria-pressed", String(repeatOne));
+        npRepeatBtn.title = repeatOne ? "한 곡 반복 켜짐 (눌러서 해제)" : "한 곡 반복";
+      }
       updateNowPlayingProgress(np);
       const artKey = (np.title || "") + "|" + (np.coverid || "") + "|" + (np.artwork_url || "");
       if (np.title && artKey !== lastArtKey) {
