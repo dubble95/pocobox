@@ -1,5 +1,9 @@
 # TODO
 
+## 2026-12-14 후속 실험
+
+- TODO-2026-12-14 (V24): Silero VAD v6.3과 TEN VAD 1.0.6.10(ONNX)를 현행 dynamic `wake_cmd_floor` VAD 대비 실기기 paired A/B로 평가. ① 동일 실기기 music/noise/command 조건에서 최소 50회씩 paired 측정, ② 명령 완료 p50 ≥10% 단축 또는 거짓 종료율 ≥20% 감소가 사전 채택 임계치, ③ 거짓 트리거율 증가 없음·STT 정확도 회귀 없음·메모리/CPU 증가 ≤10%. FireRedVAD(sherpa master PR #4467)는 별도 VAD 실험로 분리하고, sherpa 2.0.5+ 안정 릴리스 출시 전까지는 현행 dynamic VAD 유지. — 2026-12-14 PyPI에서 Silero 6.3, TEN VAD 1.0.6.10 사용 가능을 확인했으나 `ssh pocobox` 연결 불가(No route to host)로 실기기 paired 실험 불가. **blocked**: 실기기 SSH 접속 복구 후 재개. 현행 dynamic VAD·sherpa-onnx 2.0.4·SenseVoice 2024-07-17 INT8·`lang=ko`·`cpuset=4-7`은 변경 없음.
+
 ## 2026-12-08 후속 실험
 
 - TODO-2026-12-08 (D04): Gemini 3.1 Flash-Lite structured outputs를 **로컬 스키마·허용 intent 검증과 텍스트 전용 fallback을 유지한 상태**로 A/B. 현재 rule fast-path를 우회하는 비율, 스키마 위반률, `answer_qa`/`unknown` 오분류, 일일 호출 수와 RPM 제한 변화를 측정하고 오분류 증가나 불필요한 클라우드 호출 증가가 있으면 롤백. — 2026-12-08 실기기에서 rule fast-path 163/169(96.45%)와 잔여 meaningful cloud 후보 2건을 확인했고, 현행 2회 재시도 정책으로 baseline/candidate 각 6쌍을 호출했으나 양쪽 모두 성공 0/6(503 high demand 및 12초 read timeout)였다. 성공 응답이 없어 스키마 위반·오분류·지연을 비교할 수 없으므로 **blocked**로 보류했고 운영 코드·한도·인증은 변경하지 않았다. Gemini 3.1 Flash-Lite의 정상 응답이 복구된 뒤 동일 paired 실험을 재개해야 한다.
