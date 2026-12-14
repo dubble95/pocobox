@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -110,6 +111,22 @@ def _env_bool(name: str, default: bool) -> bool:
     if v is None:
         return default
     return v.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _query_flag(query: str, name: str) -> bool:
+    """True when a URL query parameter is set to a truthy value (1/true/yes/on)."""
+    try:
+        values = urllib.parse.parse_qs(query, keep_blank_values=True).get(name, [])
+    except Exception:
+        return False
+    return any(str(v).strip().lower() in ("1", "true", "yes", "on") for v in values)
+
+
+def _query_has(query: str, name: str) -> bool:
+    try:
+        return name in urllib.parse.parse_qs(query, keep_blank_values=True)
+    except Exception:
+        return False
 
 
 def _read_audio_output_label() -> str:
@@ -3240,6 +3257,7 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
             length = int(self.headers.get("Content-Length", "0") or 0)
             body = self.rfile.read(length) if length > 0 else b""
             path = self.path.split("?", 1)[0]
+            query = self.path.partition("?")[2]
 
             if path == "/dashboard/config":
                 try:
@@ -3425,23 +3443,30 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
                 except json.JSONDecodeError:
                     self._send_json(400, {"ok": False, "error": "Invalid JSON"})
                     return
+                # Honor ?dry_run=1 and ?use_cloud=0 as well as the JSON fields so
+                # curl-style dry-run requests never accidentally execute playback.
+                dry_run = bool(data.get("dry_run", False)) or _query_flag(query, "dry_run")
+                if _query_has(query, "use_cloud"):
+                    use_cloud = _query_flag(query, "use_cloud")
+                else:
+                    use_cloud = bool(data.get("use_cloud", True))
                 res = controller.handle_text(
                     str(data.get("text", "")),
-                    dry_run=bool(data.get("dry_run", False)),
-                    use_cloud=bool(data.get("use_cloud", True)),
+                    dry_run=dry_run,
+                    use_cloud=use_cloud,
                 )
                 self._send_json(200 if res.ok else 422, res.to_dict())
                 return
 
             if path == "/voice/audio":
-                dry_run = "dry_run=1" in self.path or "dry_run=true" in self.path
-                enforce_wake = "wake=1" in self.path or "wake=true" in self.path
+                dry_run = _query_flag(query, "dry_run")
+                enforce_wake = _query_flag(query, "wake")
                 res = controller.handle_wav(body, dry_run=dry_run, enforce_wake_word=enforce_wake)
                 self._send_json(200 if res.ok else 422, res.to_dict())
                 return
 
             if path == "/voice/listen":
-                dry_run = "dry_run=1" in self.path or "dry_run=true" in self.path
+                dry_run = _query_flag(query, "dry_run")
                 res = controller.listen_once(dry_run=dry_run)
                 self._send_json(200 if res.ok else 422, res.to_dict())
                 return

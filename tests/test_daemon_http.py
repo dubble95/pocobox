@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "services"))
 sys.path.insert(0, str(REPO_ROOT / "services" / "lms_client"))
 
-from voice_control.daemon import RepeatedYouTubeIssueLog, VoiceHTTPServer  # noqa: E402
+from voice_control.daemon import RepeatedYouTubeIssueLog, VoiceHTTPServer, make_handler  # noqa: E402
 
 
 class _UnusedHandler:
@@ -65,6 +67,55 @@ class TestYouTubeDiagnosticLogging(unittest.TestCase):
         self.assertEqual(throttle.record("pump-video", now=100.2), 0)
         self.assertEqual(throttle.record("mse-unsupported-mime", now=160.0), 99)
         self.assertEqual(throttle.record("viewer-media-error", now=160.0), 99)
+
+
+class TestVoiceTextDryRunQuery(unittest.TestCase):
+    """/voice/text must honor curl-style query flags, not only JSON fields."""
+
+    def _handler(self):
+        controller = MagicMock()
+        result = MagicMock()
+        result.ok = True
+        result.to_dict.return_value = {"ok": True, "action": "play_search"}
+        controller.handle_text.return_value = result
+        handler_cls = make_handler(controller)
+        handler = handler_cls.__new__(handler_cls)
+        sent = []
+        handler._send_json = lambda code, payload: sent.append((code, payload))
+        return handler, controller, sent
+
+    def _post(self, handler, path, payload):
+        body = json.dumps(payload).encode("utf-8")
+        handler.path = path
+        handler.headers = {"Content-Length": str(len(body))}
+        handler.rfile = io.BytesIO(body)
+        handler.do_POST()
+
+    def test_query_dry_run_is_honored(self):
+        handler, controller, sent = self._handler()
+        self._post(handler, "/voice/text?dry_run=1", {"text": "아이유 밤편지 틀어줘", "use_cloud": False})
+        controller.handle_text.assert_called_once_with("아이유 밤편지 틀어줘", dry_run=True, use_cloud=False)
+        self.assertEqual(sent, [(200, {"ok": True, "action": "play_search"})])
+
+    def test_body_dry_run_still_works(self):
+        handler, controller, sent = self._handler()
+        self._post(handler, "/voice/text", {"text": "아이유 밤편지 틀어줘", "dry_run": True})
+        controller.handle_text.assert_called_once_with("아이유 밤편지 틀어줘", dry_run=True, use_cloud=True)
+
+    def test_no_dry_run_defaults_to_false(self):
+        handler, controller, sent = self._handler()
+        self._post(handler, "/voice/text?dry_run=0", {"text": "아이유 밤편지 틀어줘"})
+        controller.handle_text.assert_called_once_with("아이유 밤편지 틀어줘", dry_run=False, use_cloud=True)
+
+    def test_use_cloud_query_flag(self):
+        handler, controller, sent = self._handler()
+        self._post(handler, "/voice/text?dry_run=1&use_cloud=0", {"text": "아이유 밤편지 틀어줘"})
+        controller.handle_text.assert_called_once_with("아이유 밤편지 틀어줘", dry_run=True, use_cloud=False)
+
+    def test_use_cloud_query_flag_enabled(self):
+        handler, controller, sent = self._handler()
+        self._post(handler, "/voice/text?dry_run=true&use_cloud=1", {"text": "아이유 밤편지 틀어줘"})
+        controller.handle_text.assert_called_once_with("아이유 밤편지 틀어줘", dry_run=True, use_cloud=True)
 
 
 if __name__ == "__main__":
