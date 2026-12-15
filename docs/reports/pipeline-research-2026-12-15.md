@@ -248,3 +248,22 @@ ssh pocobox 'systemctl is-active pocobox-voice pocobox-squeezelite pocobox-dac-a
 
 - **원인:** 후보는 `answer`를 필수로 요구했기 때문에 ambient 문장 3/3도 `answer_qa`로 분류했다. control은 같은 문장을 3/3 `unknown`으로 유지했다. 이는 structured output 자체가 항상 나쁘다는 뜻이 아니라, 이번 필수 필드 설계가 의미 분류를 왜곡했다는 결과다.
 - **결정:** **rejected**. 스키마 유효율 이득은 없고 의도 회귀와 지연 증가가 있어 현행 JSON MIME + 로컬 검증 경로를 유지한다. 운영 코드·모델·quota·로컬 우선·텍스트 전용 fallback은 변경하지 않았다.
+
+## 17. 후속 TODO 실험 — V15 Kiwi fuzzy 교정
+
+- **버전/빌드:** 0.25.0은 여전히 yanked지만 0.25.1은 yanked가 아니며 `Z_CODA` 크래시와 `raw_form` 수정을 포함한다. Python 3.14/aarch64/musl에 `kiwipiepy_model 0.25.0`과 `kiwipiepy 0.25.1`을 `/tmp` target으로만 설치했다. 기본 `-j3`는 `CoNgramModel.cpp`에서 OOM이 재현됐고, 임시 소스의 build parallel만 `-j1`로 낮춰 약 80분 빌드 후 wheel 생성과 import를 성공했다. 운영 패키지는 설치하지 않았다.
+- **사전 설계:** `TypoTransformer([], fuzzy_typo_cost=2.5, fuzzy_real_word_errors=False, fuzzy_min_jamo=3)`를 shadow-only로 적용. `typo_cost > 0`인 토큰만 원문에서 교체해 형태소 lemma 변화가 일반 문장을 훼손하지 않게 했다. control은 현행 Jamo·2회 확인 learner + rule parser다. 일반 명령 180건·negative 6건·confirmed corrections 8건에서 의도·false rewrite를 비교하고 p50/p95/RSS를 측정했다. blind quiz에는 연결하지 않았다.
+
+| 지표 | 현행 learner/rule | Kiwi shadow |
+| --- | ---: | ---: |
+| 일반 명령 의도 | 180/180 | 180/180 |
+| negative non-command | 6/6 | 6/6 |
+| confirmed correction 의도 | 8/8 | 6/8 |
+| 정확한 target 문자열 교정 | 8/8 | 1/8 |
+| 일반 명령 변경 | — | 1/180 (`핑느`→`핑크`, 의도 동일) |
+| 분석 p50 / p95 | — | 0.633ms / 1.551ms |
+| RSS | 36,996KiB | 420,568KiB (+383,572KiB) |
+
+- **주의:** 후보의 correction 의도 6/8 중 5건은 Kiwi가 원문을 바꾸지 않았지만 기존 aliases가 이미 처리한 사례다. Kiwi가 실제로 고친 것은 `모차르느`→`모차르트` 1건이며, 이는 기존 learner도 2회 확인으로 처리한다. 따라서 confirmed correction 이득은 없다.
+- **추가 확인:** `fuzzy_real_word_errors=True`로 같은 8건을 spot check해도 변경은 `모차르느` 1걸뿐이었고, 첫 분석 호출은 2,354.3ms였다. 더 느린 옵션으로도 정확도 이득이 확인되지 않았다.
+- **결정:** **rejected**. 낮은 분석 지연에도 불구하고 정확도 이득이 없고 모델 RSS가 약 375MiB 증가한다. 운영 Jamo·2회 확인 learner, aliases, blind quiz 격리, SenseVoice와 배포를 유지한다. 임시 빌드·모델·pip cache는 삭제했다.
