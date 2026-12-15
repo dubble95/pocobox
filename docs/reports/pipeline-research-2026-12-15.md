@@ -267,3 +267,9 @@ ssh pocobox 'systemctl is-active pocobox-voice pocobox-squeezelite pocobox-dac-a
 - **주의:** 후보의 correction 의도 6/8 중 5건은 Kiwi가 원문을 바꾸지 않았지만 기존 aliases가 이미 처리한 사례다. Kiwi가 실제로 고친 것은 `모차르느`→`모차르트` 1건이며, 이는 기존 learner도 2회 확인으로 처리한다. 따라서 confirmed correction 이득은 없다.
 - **추가 확인:** `fuzzy_real_word_errors=True`로 같은 8건을 spot check해도 변경은 `모차르느` 1걸뿐이었고, 첫 분석 호출은 2,354.3ms였다. 더 느린 옵션으로도 정확도 이득이 확인되지 않았다.
 - **결정:** **rejected**. 낮은 분석 지연에도 불구하고 정확도 이득이 없고 모델 RSS가 약 375MiB 증가한다. 운영 Jamo·2회 확인 learner, aliases, blind quiz 격리, SenseVoice와 배포를 유지한다. 임시 빌드·모델·pip cache는 삭제했다.
+
+## 18. 후속 TODO 재확인 — V22 sherpa-onnx 다음 안정 릴리스
+
+- 2026-12-15 PyPI 최신 버전은 **2.0.4**, GitHub의 최신 일반 버전 tag도 **v2.0.4(2026-12-09)**다. `js-vad`는 별도 자산 tag이며 Python 안정 버전 상승이 아니다.
+- Supertonic 비유한 duration/파형 길이 가드 PR k2-fsa/sherpa-onnx#4258, FireRedVAD export #4467, C++ runtime #4476은 모두 2026-12-10~11에 master 병합됐지만 v2.0.5+ 안정 릴리스는 아직 없다.
+- **결정:** **blocked 유지**. master를 임의 빌드해 paired 실험하는 것은 TODO의 안정 릴리스 전제와 미검증 모델 교체 금지에 맞지 않는다. 운영 sherpa-onnx 2.0.4·SenseVoice 2024-07-17 INT8·`lang=ko`·`cpuset=4-7`은 변경하지 않는다.
