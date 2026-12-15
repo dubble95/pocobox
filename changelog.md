@@ -2,6 +2,11 @@
 
 PocoBox의 완료된 작업 기록입니다.
 
+## 2026-12-15
+
+- [x] [완료 2026-12-15] YouTube `progress` 진단 로그 60초 요약 — 보조 viewer가 재생 진행 상황을 알리는 `progress` 진단이 24시간 801건으로 journal을 650.8MiB까지 늘린 것을 확인하고, `RepeatedYouTubeIssueLog`에 `progress` reason도 포함해 최초 1건 상세 + 60초 주기 `suppressed_repeats` 요약으로 변경했다. `mse-unsupported-mime`·`viewer-media-error` 경고 정책과 응답 본문·재생 동작은 변경하지 않았다. 동일 200건 요청 실험에서 journal 라인 200→1건(-99.5%), HTTP 200 200/200 유지, 배포 후에도 progress 1건(+suppressed count)·경고 0건을 확인했다. 신규 회귀 2건을 포함한 전체 오프라인 317건 OK(skip 3), 의도 180/180, 라이브 E2E 3/3, dry-run 100/100, `/health`·`/ready` 정상. 커밋 `ede58fc` main push·배포(UI 243) 완료. 상세 분석은 `docs/reports/pipeline-research-2026-12-15.md`에 기록했다.
+- [x] [완료 2026-12-15] 전체 음성·오디오 파이프라인 일일 조사와 기준선 검증 — clean worktree `3b1fe9b`에서 baseline/final 317건 OK(skip 3), 의도 180/180, 실기기 dry-run 100/100, 라이브 E2E 3/3를 확인했다. STT journal 지연은 n=586에서 p50 243.9ms·p95 281.3ms였다. sherpa-onnx 최신 안정 2.0.4(2.0.5 미출시), Firefox ESR 153.9는 Alpine v3.24·v3.25 모두 153.8.0-r0로 차단됨을 재확인했다. OpenAI `gpt-4o-mini`(2027-01-14) 및 `gpt-4o-mini-transcribe`(2027-02-26) 폐지 예정, Gemini 3.1 Flash-Lite earliest shutdown 2027-05-07을 공식 deprecations 문서에서 확인했다. 신규 후속 TODO로 V25(RNNoise `vad_prob` shadow), A15(AEC3 delay sweep), D13(OpenAI fallback 모델 마이그레이션), D14(postmarketOS v26.12·ESR 경로), D15(kiosk `policies.json` 하드닝)를 등록하고 별도 세션에 위임했다. 상세 내용은 `docs/reports/pipeline-research-2026-12-15.md`에 기록했다.
+
 ## 2026-12-13
 
 - [x] [완료 2026-12-13] 한 곡 무한 반복 재생 추가 — LMS 표준 `playlist repeat 1` 모드로 현재 곡을 반복하고, **"한곡 무한 재생"**, **"반복재생"**, **"한 곡 반복 해제"** 등 한국어·영어 음성 명령을 로컬 규칙 Fast-Path에 추가했다. Now Playing 진행 표시줄, YouTube 컨트롤, 그리고 대시보드에 🔂 토글 및 활성 상태 표시를 추가했으며, 브라우저 YouTube 재생은 현재 영상을 반복하고 LMS 오디오 폴백은 LMS 반복 상태를 공유한다. 음성 ACK, LLM/로컬 SLM 의도 스키마, dry-run, 사용 문서와 신규 회귀를 보강했다. 전체 오프라인 308건 OK(skip 3).

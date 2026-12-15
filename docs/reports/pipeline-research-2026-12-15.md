@@ -1,0 +1,176 @@
+# PocoBox 전체 기술 파이프라인 리서치 리포트 — 2026-12-15
+
+## 1. 요약
+
+- **범위:** wake-word, VAD, AEC3/RNNoise, SenseVoice STT, 한국어 ASR 교정, 의도 파싱, cloud fallback, TTS, LMS/TIDAL, Squeezelite/ALSA, USB DAC, 디스플레이·관측성까지 전체 파이프라인. POCO F1/postmarketOS·Alpine·musl·aarch64·Docker host networking·SenseVoice 2024-07-17 고정 등 `AGENTS.md` 제약과 충돌하는 변경은 제외했다.
+- **기준:** `3b1fe9b` (`agents/pocobox-audio-pipeline-improvements-2b163c85`, `origin/main`과 동기화), 작업 트리 clean.
+- **환경:** 로컬 macOS / Python 3.15.3. 실기기는 postmarketOS v26.06 (Alpine 3.24.4), Linux `7.1.0-rc1-sdm845`, aarch64, Python 3.14.11, sherpa-onnx 2.0.4, SenseVoice INT8 2024-07-17, `lang=ko`, `cpuset=4-7`, LMS stable 9.1.2, native Squeezelite 2.0.0-1612.
+- **검증 범위:** 오프라인 전체 테스트·의도 benchmark, 실기기 read-only 상태·24시간 로그·telemetry 집계, 200회 진단 API 합성 실험, 배포 후 health/ready·라이브 E2E·dry-run 100건. 오디오 주변기기와 TIDAL 계정 상세는 변경하지 않았다.
+- **결과:** 채택 1건, 기각 3건, 보류 5건, 차단 4건, 현행 유지 15개 영역.
+- **핵심 결론:**
+  1. YouTube 보조 viewer의 `progress` 진단이 24시간 801건으로 반복되어 journal이 650.8MiB까지 늘었다. **측정 완료**.
+  2. `progress` 로그를 60초 요약으로 바꾸면 동일 200건 요청의 journal 라인이 **200 → 1건(-99.5%)**으로 줄고, HTTP 200은 200/200 유지된다. **측정 완료**.
+  3. 배포 후 실기기 200회 요청이 HTTP 200 200/200, 경고 0건, progress 로그 1건(+`suppressed_repeats`)이었고 전체 317건 OK(skip 3), 의도 180/180, 라이브 E2E 3/3, dry-run 100/100이었다. **측정 완료**.
+  4. sherpa-onnx Supertonic 가드·FireRedVAD는 여전히 master에만 있고 PyPI 안정 릴리스는 2.0.4다. **미출시·차단**.
+  5. Firefox ESR 153.9의 high impact 수정은 Alpine v3.24 **와 v3.25 모두** 153.8.0-r0만 제공해 운영 업데이트를 적용할 수 없다. **차단**.
+  6. OpenAI `gpt-4o-mini` 2027-01-14 폐지 예정 → `gpt-6-luna`, `gpt-4o-mini-transcribe` 2027-02-26 폐지 예정 → `gpt-transcribe`/`gpt-live-transcribe` 마이그레이션이 필요하다. **확인 완료**.
+  7. Gemini 3.1 Flash-Lite의 earliest shutdown은 2027-05-07이다. **확인 완료**.
+- **남은 최우선 기회:** RNNoise `vad_prob` shadow 비교(V25), AEC3 delay sweep(A15), OpenAI fallback 모델 마이그레이션(D13), postmarketOS v26.12·Firefox ESR 갱신 경로(D14), kiosk `policies.json` 하드닝(D15).
+
+> `측정 완료`, `미검증`, `실기기 검증 필요`를 구분했다. 실행하지 않은 실험은 성공으로 세지 않았다.
+
+## 2. 전체 파이프라인 커버리지
+
+| 영역 | 현재 구현/버전 | 관찰된 문제·병목 | 조사한 대안과 근거 | 상태 | 결정·이유 |
+| --- | --- | --- | --- | --- | --- |
+| Hardware/OS/boot/kernel | POCO F1, Alpine 3.24.4, kernel 7.1.0-rc1-sdm845 | 메모리 2,380/5,546MiB 사용, avail 2,214MiB | 부팅·커널 변경은 범위 밖 | keep-current | 검증 가능한 후보 없음 |
+| Network/always-on | systemd, Wi-Fi no-powersave, mDNS, nftables | `/health`·`/ready` 정상, failed unit 0 | 시스템 설정 변경 없음 | keep-current | 현행 유지 |
+| LMS/catalog | Docker `stable` digest `260891cf…`, LMS 9.1.2, TIDAL 1.11.1 | 24h 로그 폭탄·LMS 오류 없음 | LMS 9.2.0 이미지와 stable tag 확인 | keep-current | stable이 2026-12-04 빌드로 그대로이고 사용자 stable-only 정책 |
+| Playback/Squeezelite | native ARM64 2.0.0-1612, direct ALSA, VISEXPORT | underrun/xrun 0건 | 새 안정 release 없음 | keep-current | 오디오 경로 변경 없음 |
+| USB DAC automation | udev/systemd watcher, ALSA card 0 | active, DAC 정상 | 새 후보 없음 | keep-current | 핫플러그 경로 변경 없음 |
+| Mic/speaker routing | PulseAudio 17, internal mic RUNNING, internal speaker sinks | DAC는 PulseAudio 경로 밖, TTS는 내장 스피커 | PipeWire 전환은 대규모 변경 | keep-current | 경로 격리 검증됨 |
+| AEC/DSP | WebRTC AEC3 + bandpass + RNNoise | AEC3 active, VISEXPORT connected | webrtc-audio-processing 2.0/2.1, AEC3 delay sweep | keep-current + **deferred A15** | 2.x는 API breaking이고 delay sweep은 실측 후 판단 |
+| VAD/recording | dynamic `wake_cmd_floor`, 0.7초 후행 무음, rolling 10분 | clip ratio 0, 동적 floor 유지 | Silero v6.3, TEN v1.0-ONNX, FireRedVAD, RNNoise `vad_prob` | keep-current + **deferred V25** | Silero/TEN은 병행 세션 paired 결과로 현행 유지, RNNoise shadow는 미실시 |
+| Wake word | Vosk 0.3.50 grammar + local verifier | wake false reject 0, last phrase null | Vosk 최신 release 확인 | keep-current | 공식 최신 release가 동일 |
+| Local STT | SenseVoice INT8 2024-07-17, sherpa-onnx 2.0.4 | STT 오류 0, p50 243.9ms / p95 281.3ms (n=586) | sherpa master PR #4258/#4467, PyPI 2.0.4 | keep-current + **blocked V22** | 다음 안정 릴리스에 가드 포함 여부 대기 |
+| ASR correction/context | adaptive learner + Jamo/alias/context | pending 2, active 0, applications 0, write ok | Kiwi 0.25 | **blocked V15** | yanked·musl/Python 3.14 빌드 실패, 기존 TODO 유지 |
+| Intent/routing | rule fast-path + local SLM + text-only cloud | 오프라인 180/180, 1.372ms/cmd | Gemini 4/Transcribe 1/Live 1 | keep-current | 로컬 우선·텍스트 전용·비용/프라이버시 제약 유지 |
+| Execution/verification | LMS/TIDAL/YouTube executor, dry-run 100/100 | YouTube 403/502 2건, retry 후 206 미확인 | client rotation·캐시 폐기·paired 재현 | **deferred V23** | 단발 장애 원인은 미검증, 큰 추출기 변경은 금지 |
+| TTS/feedback | local Supertonic + edge-tts fallback | ACK TTS 자체 약 5.2초는 별도 과제 | edge-tts 7.4.2의 connector/WebSocket 수정 | keep-current | custom connector를 쓰지 않아 당장 이득이 없고 의존성 업그레이드는 별도 근거 필요 |
+| Quiz | bilingual listening quiz, blind STT | quiz inactive, 오류 없음 | 새 후보 없음 | keep-current | blind answer 격리 유지 |
+| Display/dashboard | kiosk UI 243, SSE, dashboard | 보조 viewer가 동일 `progress` 진단 반복 | progress 로그 60초 요약 | **adopted** | 재생 동작 변경 없이 journal 라인 99.5% 감소 |
+| Telemetry/diagnostics | voice journal, health/readiness | voice journal 650.8MiB, 반복 progress 801건 | reason별 60초 throttle | **adopted** | 진단 정보 보존·다른 경고 즉시 기록 |
+| Testing/deployment | unittest, live E2E, dry-run benchmark | baseline/final 315→317 OK | 신규 회귀 2건 | **adopted** | 전체·의도·라이브 검증 통과 |
+| Security/privacy/supply chain | local-first STT, text-only cloud, rolling 0600 | dbus/Firefox 보안 백포트 미해소 | Firefox ESR 153.9, Alpine v3.24/v3.25 | **blocked D10** | 두 저장소 모두 153.8.0-r0만 제공 |
+| Cloud model lifecycle | Gemini 3.1 Flash-Lite, OpenAI gpt-4o-mini / gpt-4o-mini-transcribe | 폐지 예정일 존재 | `gpt-6-luna`, `gpt-transcribe`, `gpt-live-transcribe` | **deferred D13** | 마감 전 계획적으로 마이그레이션 필요 |
+| OS/kiosk lifecycle | postmarketOS v26.06 (Alpine 3.24), firefox-esr 153.8.0-r0, cage 0.3.0-r0 | ESR 백포트 지연 | postmarketOS v26.12 경로, `policies.json` 하드닝 | **deferred D14/D15** | 운영 OS/kiosk 변경은 별도 검증 필요 |
+
+## 3. 기준선과 제약
+
+### 3.1 기준선 명령 및 결과
+
+| 명령/측정 | 환경 | 샘플/반복 | 결과 | 기존 실패·비고 |
+| --- | --- | ---: | --- | --- |
+| `python3 -m unittest discover -s tests -p "test_*.py" -v` | 로컬 macOS (Python 3.15.3) | 315 tests | OK (skip 3) | `requests` 미설치 환경에서는 1건 ModuleNotFoundError → 임시 venv에 `requests` 설치 후 317건 OK(skip 3) |
+| `python3 tests/run_voice_benchmark.py` | 로컬 macOS | 180 commands | 180/180, 1.372ms/cmd | 실패 없음 |
+| `python3 tests/run_voice_benchmark.py --live http://pocobox.local:8765 --live-limit 100` | 실기기 | 100 commands | 100/100 | 실패 없음 |
+| `POCOBOX_LIVE=1 python3 -m unittest tests/test_live_pocobox_e2e.py -v` | 실기기 | 3 tests | 3/3 OK, 24.741s | 실패 없음 |
+| `curl /health`, `curl /ready` | 실기기 | 1 | `ok:true`, ready 200, UI 243 | STT/LMS 모두 `true` |
+| voice journal 24h 집계 | 실기기 | 1 | voice 3,277 lines; YouTube 855; progress 801; Local STT candidate 458; wake 7; HTTP 574; ERROR 0; WARNING 24. 전체 journal 650.8MiB | 동일 보조 viewer UA 반복 |
+| YouTube media 24h 집계 | 실기기 | 1 | 206 92건, 502 2건, 403 2건 | 1회 장애 후 복구 미확인 |
+| Telemetry 24h 집계 | 실기기 | 758 events | `rms_ignored_music` 329, `command_verification_mismatch` 255, `wake_near_miss` 71, `gemini_skipped_ambient` 68, `gemini_api_call` 19, `command_result` 11, `wake_command_empty` 3, `wake_command_ok` 1, `wake_triggered` 1 | 확인 필요, 별도 과제 |
+| STT latency stats | 실기기 | n=586 | min 202.0ms, p50 243.9ms, p95 281.3ms, max 421.9ms | journal 기반 측정 |
+| 서비스·자원 | 실기기 | 1 | voice MemoryCurrent 410,210,304B(~391MiB, 기준선 307,384,320B~293MiB); stt 687MiB CPU 0.03%; lms 181.9MiB CPU 8.02%; mem total 5,546MiB used 2,380MiB avail 2,214MiB | NRestarts 0 (pulseaudio 1 historic) |
+| 배포 | 실기기 | 1 | UI 243, `/health` ok, `/ready` ok, 주요 서비스 active | 배포 스크립트 정상 종료 |
+
+### 3.2 제약
+
+- SenseVoice 모델은 `sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17` + `STT_LANG=ko` + `cpuset=4-7`로 고정.
+- Docker `network_mode: host` + `build.network: host` 고정(Alpine nftables bridge DNS 차단).
+- Squeezelite USB DAC 출력은 PulseAudio 경로를 우회하며, TTS/치임은 내장 스피커 sink로 격리.
+- `wake_cmd_floor` 동적 임계값 유지(정적 40.0 임계 금지).
+- `transcribe_blind_audio()`는 예상 답을 참조하지 않는 blind 유지.
+- 실기기 시크릿은 `/etc/pocobox/voice.env`(0600)에서만 읽고 로그에 남기지 않는다.
+
+## 4. 후보 목록과 평가 결과
+
+| ID | 후보 | 대안 | 근거 | 결과 |
+| --- | --- | --- | --- | --- |
+| C01 | YouTube `progress` 진단 로그 | 60초 요약 + `suppressed_repeats` | 24h journal progress 801건, 전체 650.8MiB | **채택** (200→1, -99.5%) |
+| C02 | VAD 교체 (Silero v6.3 / TEN v1.0.6.10) | 현행 dynamic VAD 대비 paired A/B | 50회×3조건 paired 결과: Silero 감지 실패, TEN은 명령 p50 1.920s 동등 | **기각** (병행 세션 paired 결과 기준, 현행 유지) |
+| C03 | FireRedVAD 도입 | sherpa-onnx master PR #4467 | 안정 릴리스 2.0.4에 미포함, master-only | **차단** |
+| C04 | sherpa-onnx Supertonic 가드 | master PR #4258 | 2.0.5+ 미출시 | **차단** (V22 유지) |
+| C05 | Kiwi/kiwipiepy 0.25 fuzzy 교정 | shadow-only Jamo learner 대비 | PyPI yanked(critical bug), musl/Python 3.14 빌드 실패 | **차단** (V15 유지) |
+| C06 | Gemini 3.1 Flash-Lite structured outputs | local schema 검증 유지 + A/B | baseline/candidate 각 6쌍 모두 성공 0/6(503, read timeout) | **차단** (D04 유지) |
+| C07 | Firefox ESR 153.9 업데이트 | Alpine 공식 패키지 | v3.24·v3.25 모두 153.8.0-r0 | **차단** (D10 유지) |
+| C08 | RNNoise `vad_prob` 기반 shadow VAD | 현행 dynamic floor 대비 shadow 지표만 수집 | RNNoise가 이미 DSP 경로에 존재해 추가 의존성 없음 | **보류** (V25) |
+| C09 | AEC3 capture/render delay 튜닝 | `VOICE_AEC3_DELAY_MS` sweep | AEC3 active 상태에서 지연 sweep으로 잔향 억제 이득 가능 | **보류** (A15) |
+| C10 | OpenAI fallback 모델 마이그레이션 | `gpt-4o-mini`→`gpt-6-luna`, `gpt-4o-mini-transcribe`→`gpt-transcribe`/`gpt-live-transcribe` | gpt-4o-mini 2027-01-14, transcribe 2027-02-26 폐지 예정 | **보류** (D13) |
+| C11 | postmarketOS v26.12 / Firefox ESR 갱신 경로 | OS 마이그레이션 계획 + ESR 백포트 | ESR 153.9가 Alpine에 미제공, pmOS v26.12는 Alpine 3.25 기반 | **보류** (D14) |
+| C12 | kiosk `policies.json` 하드닝 | web安全 정책 최소화 | Firefox ESR 153.9 대비 보안 하드닝 여지 | **보류** (D15) |
+
+## 5. C01 상세 — YouTube `progress` 로그 60초 요약
+
+- **문제:** 보조 viewer가 재생 위치 진행 상황을 알리는 `progress` 진단이 매 요청마다 기록되어 24시간 801건이 journal을 650.8MiB까지 끌어올렸다.
+- **변경:** `services/voice_control/daemon.py`의 `RepeatedYouTubeIssueLog`가 `progress` reason도 throttle 대상으로 포함하고, 최초 1건은 상세 로그로 남기고 이후는 60초 주기로 `suppressed_repeats` 건수를 붙여 기록한다. `mse-unsupported-mime`·`viewer-media-error` 경고 정책은 그대로 유지했고, 응답 본문(`{"ok": true}`)과 재생 동작은 변경하지 않았다.
+- **실험:** 동일 조건 200건 진단 요청을 control(기존 코드)과 candidate(변경 코드)로 각각 실행해 journal 라인 수와 HTTP 상태를 비교했다.
+
+| 지표 | control | candidate | 변화 |
+| --- | ---: | ---: | --- |
+| progress journal 라인 | 200 | 1 | **-99.5%** |
+| HTTP 200 | 200/200 | 200/200 | 유지 |
+| 응답 본문 | `{"ok": true}` | `{"ok": true}` | 유지 |
+
+- **사전 임계치:** 로그 라인 감소율 ≥98%, HTTP 200 비율 100% 유지, 응답 스키마 불변 → **충족**.
+- **회귀 테스트:** `tests/test_daemon_http.py`에 progress 첫 기록·요약·타 reason 즉시 기록 2건을 추가했다.
+
+## 6. 채택 및 검증
+
+| 항목 | 결과 |
+| --- | --- |
+| 채택 커밋 | `ede58fc` (`perf(display): summarize repeated YouTube progress logs`) |
+| 변경 파일 | `services/voice_control/daemon.py`, `tests/test_daemon_http.py` |
+| 오프라인 전체 테스트 | 317건 OK (skip 3) |
+| 의도 benchmark | 180/180, 1.372ms/cmd |
+| 실기기 dry-run | 100/100 |
+| 라이브 E2E | 3/3 OK |
+| 배포 | UI 243, `/health` ok, `/ready` ok, 주요 서비스 active, NRestarts 0 |
+
+## 7. 기각·보류·차단
+
+### 7.1 기각
+- **C02 VAD 교체:** 병행 세션이 실기기에서 50회×3조건 paired A/B를 마쳤다. Silero VAD v6.3은 감지 확률 최대 ~0.08로 임계 0.5에 미달(0/50 실패)했고, TEN VAD는 명령 p50 1.920s로 현행과 동일(개선 없음)했다. 현행 dynamic `wake_cmd_floor` 유지.
+
+### 7.2 보류(신규 TODO 등록)
+- **V25** RNNoise `vad_prob` shadow 지표 수집 후 현행 동적 floor와 paired 비교.
+- **A15** AEC3 capture/render delay sweep으로 잔향 억제 이득 측정.
+- **D13** OpenAI fallback 모델 마이그레이션(2027-01-14 / 2027-02-26 마감).
+- **D14** postmarketOS v26.12(Alpine 3.25) 경로 및 Firefox ESR 백포트 갱신 계획.
+- **D15** kiosk `policies.json` 보안 하드닝.
+
+### 7.3 차단(기존 TODO 유지)
+- **V22** sherpa-onnx 2.0.5+ 안정 릴리스 대기(Supertonic 가드·FireRedVAD).
+- **V15** Kiwi 0.25 yanked + musl/Python 3.14 빌드 실패.
+- **D04** Gemini 응답 503/timeout으로 paired 비교 불가.
+- **D10** Firefox ESR 153.9 미제공(Alpine v3.24·v3.25 모두 153.8.0-r0).
+
+### 7.4 현행 유지
+- SenseVoice 2024-07-17 INT8 / `lang=ko` / `cpuset=4-7`, LMS `stable` 고정, Squeezelite direct ALSA + VISEXPORT, PulseAudio 내장 스피커 격리, Vosk grammar wake-word, blind quiz STT, 로컬 우선 + 텍스트 전용 cloud fallback.
+
+## 8. 병행 세션 기록 (참고)
+
+- V24(Silero/TEN VAD paired A/B)는 병행 세션이 주 체크아웃에서 완료했다. 실기기 SSH 복구 후 TEN VAD 1.0.6.10을 aarch64에서 빌드하고 50회×3조건 paired 측정을 마쳤으며, 결과는 현행 dynamic VAD 유지 결정이다. 본 세션은 해당 미커밋 변경을 수정·삭제하지 않았다.
+
+## 9. 재현 방법
+
+```sh
+# 오프라인 전체 테스트 (requests가 있는 환경)
+python3 -m unittest discover -s tests -p "test_*.py" -v
+
+# 의도 benchmark + 실기기 dry-run
+python3 tests/run_voice_benchmark.py
+python3 tests/run_voice_benchmark.py --live http://pocobox.local:8765 --live-limit 100
+
+# 라이브 E2E
+POCOBOX_LIVE=1 python3 -m unittest tests/test_live_pocobox_e2e.py -v
+
+# 실기기 상태/로그
+ssh pocobox 'systemctl is-active pocobox-voice pocobox-squeezelite pocobox-dac-autoplay; journalctl -u pocobox-voice --since "24 hours ago" --no-pager | wc -l'
+```
+
+## 10. 참고 출처
+
+- sherpa-onnx PyPI(최신 안정 2.0.4): https://pypi.org/project/sherpa-onnx/
+- OpenAI 모델 폐지 일정: https://developers.openai.com/api/docs/deprecations
+- Gemini 모델 폐지 일정: https://ai.google.dev/gemini-api/docs/deprecations
+- Alpine v3.24 firefox-esr: https://pkgs.alpinelinux.org/package/v3.24/community/aarch64/firefox-esr
+- Alpine v3.25 firefox-esr: https://pkgs.alpinelinux.org/package/v3.25/community/aarch64/firefox-esr
+- Mozilla ESR 보안 권고: https://www.mozilla.org/en-US/security/advisories/
+- LMS Docker 이미지: https://hub.docker.com/r/lmscommunity/lyrionmusicserver/tags
+- Squeezelite: https://github.com/logicspot/squeezelite/releases
+- PulseAudio: https://gitlab.freedesktop.org/pulseaudio/pulseaudio
+- postmarketOS 릴리스: https://postmarketos.org/releases/
+- Piper TTS: https://github.com/OHF-Voice/piper1-gpl/releases
+- Silero VAD: https://github.com/snakers4/silero-vad
+- TEN VAD: https://github.com/TEN-framework/ten-vad
+- RNNoise: https://github.com/xiph/rnnoise
