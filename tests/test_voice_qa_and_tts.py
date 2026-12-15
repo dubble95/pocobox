@@ -896,6 +896,14 @@ class TestVoiceQAAndTTS(unittest.TestCase):
             self.assertIn("hey poco", ww.DEFAULT_DECOY_PHRASES)
             self.assertIn("poco box", ww.DEFAULT_DECOY_PHRASES)
 
+    def test_wake_decoy_grammar_has_no_duplicates_or_oov_words(self) -> None:
+            from voice_control.wakeword import DEFAULT_DECOY_PHRASES
+
+            self.assertEqual(len(DEFAULT_DECOY_PHRASES), len(set(DEFAULT_DECOY_PHRASES)))
+            words = {w for phrase in DEFAULT_DECOY_PHRASES for w in phrase.split()}
+            self.assertTrue(words.isdisjoint({"poka", "menos", "poquito"}))
+            self.assertIn("poco a poco", DEFAULT_DECOY_PHRASES)
+
 
 if __name__ == "__main__":
     unittest.main()
