@@ -2,7 +2,6 @@
 
 ## 2026-12-15 후속 실험
 
-- TODO-2026-12-15 (A15): `VOICE_AEC3_DELAY_MS` sweep으로 AEC3 capture/render delay를 조정해 잔향 억제 이득을 실기기에서 측정. 현재 AEC3 active 상태에서 delay 후보값별 AEC 성능·명령 인식률·지연을 비교하고 이득이 없으면 기본값 유지. **deferred**.
 - TODO-2026-12-15 (D13): OpenAI fallback 모델 마이그레이션. `gpt-4o-mini`는 2027-01-14, `gpt-4o-mini-transcribe`는 2027-02-26 폐지 예정이므로 `gpt-6-luna` 및 `gpt-transcribe`/`gpt-live-transcribe`로 사전 전환을 계획·검증한다. 공식 deprecations 문서: https://developers.openai.com/api/docs/deprecations (2026-12-15 확인). 로컬 우선·텍스트 전용 cloud fallback 정책은 유지하고, 전환 후 음성 명령 회귀와 `/health`·`/ready`·dry-run을 재검증한다. **deferred**.
 - TODO-2026-12-15 (D14): postmarketOS v26.12(Alpine 3.25) 경로 및 Firefox ESR 백포트 갱신 계획. Alpine v3.24·v3.25 모두 firefox-esr 153.8.0-r0만 제공해 ESR 153.9(high impact)가 차단된 상태이므로, pmOS v26.12 마이그레이션 시 ESR 153.9 이상 확보 여부·kiosk 호환성·자동 복구를 함께 검증한다. **deferred**.
 - TODO-2026-12-15 (D15): kiosk `policies.json` 보안 하드닝. Firefox kiosk 프로파일에 최소 권한·보안 정책을 적용해 공격 표면을 줄이되 `/display`·`/dashboard`·SSE·터치/회전·자동 복구가 깨지지 않는지 실기기에서 검증한다. **deferred**.

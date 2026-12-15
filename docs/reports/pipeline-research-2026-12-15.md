@@ -192,3 +192,19 @@ ssh pocobox 'systemctl is-active pocobox-voice pocobox-squeezelite pocobox-dac-a
 
 - **결정:** **rejected**. p50 단축과 조기 종료 감소가 없고 CPU가 크게 증가해 운영 dynamic VAD를 유지한다. 최대 RSS는 실험 프로세스 누적 peak 46,328KiB로, 이미 RNNoise를 적재한 운영 프로세스의 별도 RSS 증가를 입증하는 독립 측정은 아니므로 메모리 개선/회귀는 주장하지 않는다. CPU 기각만으로도 채택 조건을 충족하지 않는다.
 - **제한:** command/music/noise 각 20쌍은 deterministic fixture 기반이며 50쌍 이상의 실제 living-room 장시간 표본은 아니다. 그러나 사전 임계치와 CPU 가드레일을 명확히 통과하지 못해 추가 운영 후보 실험은 진행하지 않았다.
+
+## 12. 후속 TODO 실험 — A15 AEC3 delay sweep
+
+- **사전 설계:** 한 변수만 `aec3_delay_ms`로 바꾸고 110/130/150/170/190ms를 비교. 150ms control 대비 잔향 억제 중앙값 ≥1dB 개선이어야 채택 검토하며, 명령 dry-run 회귀와 지연 증가를 가드레일로 둔다.
+- **측정 방법:** 실기기에서 같은 TIDAL 곡을 18%로 재생해 `music_playing=true`, `aec3_active=true`를 확인했다. 각 후보 적용 후 6초 warmup, 0.4초 간격 health 20표본을 수집했다. 후보마다 `ko_next`, `ko_pause`, `ko_tidal_mix`, `ko_volume_50` 4개 WAV를 `/voice/audio?dry_run=1`로 전사·의도·dry-run 실행해 성공률과 HTTP 포함 지연을 측정했다. dry-run은 마이크/AEC 음향 경로를 통과하지 않으므로 음향 명령 인식률 자체의 개선은 주장하지 않는다.
+
+| delay | AEC3 active 표본 | 잔향 억제 p50 | 평균 | dry-run | dry-run p50 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 110ms | 20/20 | 3.15dB | 3.86dB | 4/4 | 366.78ms |
+| 130ms | 20/20 | 3.45dB | 3.61dB | 4/4 | 344.16ms |
+| **150ms control** | 20/20 | **3.35dB** | **3.85dB** | **4/4** | **369.25ms** |
+| 170ms | 20/20 | 3.15dB | 3.15dB | 4/4 | 367.83ms |
+| 190ms | 20/20 | 3.40dB | 3.43dB | 4/4 | 335.99ms |
+
+- **결정:** **rejected / keep-current**. 최고 후보 130ms도 control 대비 +0.10dB에 그쳐 사전 1dB 기준을 충족하지 못했다. dry-run 회귀는 없었으나 이것만으로 음향 이득을 입증할 수 없다. 운영 150ms를 유지한다.
+- **복원:** 원래 playlist index 11, 위치 129.2747초, pause, volume 100을 최종 상태로 복원하고 delay 150ms와 `/ready` 200을 확인했다.
