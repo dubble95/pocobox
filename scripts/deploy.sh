@@ -9,6 +9,13 @@ UI_VERSION="$(git -C "${REPO_DIR}" rev-list --count HEAD)"
 
 echo "==> Deploying PocoBox full stack (Phases 1-4) to ${HOST}... (UI_VERSION=${UI_VERSION})"
 
+if [[ "${SKIP_TESTS:-0}" != "1" ]]; then
+  TEST_PYTHON="${REPO_DIR}/.venv/bin/python"
+  [[ -x "${TEST_PYTHON}" ]] || TEST_PYTHON="python3"
+  echo "==> Running offline unit tests with ${TEST_PYTHON} (set SKIP_TESTS=1 to skip)..."
+  (cd "${REPO_DIR}" && "${TEST_PYTHON}" -m unittest discover -s tests -p "test_*.py")
+fi
+
 ssh "${HOST}" 'mkdir -p /tmp/pocobox-deploy/voice_control /tmp/pocobox-deploy/stt'
 
 scp "${REPO_DIR}/infra/lms/docker-compose.yml" "${HOST}:/tmp/pocobox-deploy/"

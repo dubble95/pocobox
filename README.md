@@ -69,7 +69,8 @@ curl -s -X POST http://pocobox.local:8765/youtube/play \
   -H 'Content-Type: application/json' \
   -d '{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"}'
 
-# 전체 테스트 셋 실행 (단위 + 84개 데이터셋)
+# 전체 테스트 셋 실행 (단위 + 180개 데이터셋)
+python3 -m pip install -r requirements-dev.txt
 python3 -m unittest discover -s tests -p "test_*.py" -v
 
 # 실제 pocobox 대상 라이브 TIDAL 78개 벤치마크
@@ -139,15 +140,27 @@ pocobox/
 │   ├── lms_client/                    # LMS JSON-RPC + TIDAL 스마트 검색/재생 클라이언트
 │   ├── usb_dac_autoplay/              # USB DAC 핫플러그 감시 및 자동 이어재생 데몬
 │   └── voice_control/                 # 하이브리드 음성명령 파이프라인 (규칙/별칭/클라우드/VAD/데몬/CLI)
+│       ├── daemon.py                  # HTTP API(:8765), SSE 자막, 키오스크/대시보드 서빙
+│       ├── continuous_listener.py     # 24/7 마이크 캡처, AEC3, RNNoise, Vosk 호출어, 동적 VAD
+│       ├── cloud_stt_intent.py        # 로컬 SenseVoice STT + 규칙 Fast-Path + 클라우드 폴백
+│       ├── rule_parser.py / executor.py / aliases.py / semantic_intent.py
+│       ├── english_quiz.py            # 이중언어 리스닝 퀴즈 엔진 및 오프라인 문제 은행
+│       ├── youtube.py                 # YouTube 링크 파싱, yt-dlp 스트림 해석·프록시·큐
+│       ├── adaptive_learning.py / asr_eval.py / background_verifier.py / telemetry.py
+│       ├── display_ui.py / dashboard_ui.py # /display, /dashboard HTML 로더
+│       └── assets/                    # display.html, dashboard.html, favicon.svg
 ├── tests/
-│   ├── dataset/voice_commands_ko_en.json  # 84개 한국어/영어 혼합 음성명령 테스트 데이터셋
+│   ├── dataset/voice_commands_ko_en.json  # 180개 한국어/영어 혼합 음성명령 테스트 데이터셋
+│   ├── dataset/korean_asr_corrections.json # 확인된 한국어 ASR 교정 회귀 케이스
+│   ├── test_*.py                          # 오프라인 단위 테스트 (커밋/배포 전 실행)
 │   ├── test_voice_intent_dataset.py       # 데이터셋 정확도·성능 회귀 테스트
 │   ├── test_voice_executor_and_cloud.py   # 실행기·TIDAL 폴백·Gemini/OpenAI 모킹·VAD 테스트
 │   ├── test_usb_dac_autoplay.py           # USB DAC 핫플러그·이어재생·일시정지 단위 테스트
 │   ├── test_live_pocobox_e2e.py           # 실제 pocobox 대상 라이브 E2E 통합 테스트
-│   ├── run_voice_benchmark.py             # 카테고리별 정확도 벤치마크 리포트
+│   ├── run_stt_benchmark.py / run_voice_benchmark.py / run_wake_regression.py
 │   └── generate_audio_samples.sh          # macOS TTS 한국어/영어 WAV 픽스처 생성 및 VAD 검증
+├── requirements-dev.txt               # 테스트용 파이썬 의존성 (requests)
 └── scripts/
     ├── deploy-phase1.sh
-    └── deploy.sh                          # 전체 스택(Phase 1~4) 원클릭 배포 스크립트
+    └── deploy.sh                          # 전체 스택(Phase 1~4) 원클릭 배포 스크립트 (배포 전 테스트 게이트)
 ```

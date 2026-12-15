@@ -29,8 +29,13 @@ pocobox/
 │   │   ├── audio_dsp.py        # Anti-aliased 48k->16k decimator, bandpass, RNNoise wrapper
 │   │   ├── audio_aec.py        # Decoupled WebRTC AEC3 + Squeezelite VISEXPORT shm reader
 │   │   ├── wakeword.py         # Local Vosk Kaldi grammar wake-word spotter
-│   │   ├── display_ui.py       # Kiosk Now-Playing + live subtitle UI (/display)
-│   │   └── dashboard_ui.py     # Live mic/VAD/AEC tuning & telemetry UI (/dashboard)
+│   │   ├── youtube.py          # YouTube URL parsing, yt-dlp stream resolve/proxy & queue
+│   │   ├── rolling_recorder.py # Rolling audio history buffer & clip export
+│   │   ├── context.py          # Conversation context inheritance
+│   │   ├── feedback.py / tts.py / weather.py / dynamic_catalog.py / semantic_intent.py
+│   │   ├── display_ui.py       # Kiosk Now-Playing + live subtitle UI (/display) HTML loader
+│   │   ├── dashboard_ui.py     # Live mic/VAD/AEC tuning & telemetry UI (/dashboard) HTML loader
+│   │   └── assets/             # display.html, dashboard.html, favicon.svg
 │   ├── lms_client/             # LMS JSON-RPC + TIDAL smart search/playback CLI & client
 │   └── usb_dac_autoplay/       # USB DAC hotplug watcher + direct ALSA switching & auto-resume
 ├── infra/
@@ -45,7 +50,7 @@ pocobox/
 ├── scripts/
 │   └── deploy.sh               # One-command full stack deployment to pocobox
 └── tests/
-    ├── dataset/voice_commands_ko_en.json   # 84 Korean/English command regression dataset
+    ├── dataset/voice_commands_ko_en.json   # 180 Korean/English command regression dataset
     ├── dataset/korean_asr_corrections.json # Confirmed Korean ASR correction regression cases
     ├── fixtures/audio/*.wav    # 16kHz mono PCM16 Korean/English audio fixtures
     ├── test_*.py               # Offline unittest suite (run before every commit/deploy)
@@ -84,7 +89,9 @@ pocobox/
 
 ```sh
 # 1. Run full offline unit test suite (ALWAYS run before committing or deploying)
+python3 -m pip install -r requirements-dev.txt   # once; provides requests for one regression test
 python3 -m unittest discover -s tests -p "test_*.py" -v
+# (or use .venv/bin/python; scripts/deploy.sh runs this gate automatically unless SKIP_TESTS=1)
 
 # 2. Deploy all services, configs, and STT container to pocobox
 ./scripts/deploy.sh pocobox
