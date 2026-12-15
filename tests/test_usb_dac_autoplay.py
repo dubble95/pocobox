@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -182,8 +183,9 @@ class TestUsbDacAutoplay(unittest.TestCase):
     def test_set_usb_dac_hw_full_volume_locks_playback_controls_only(self) -> None:
         calls: list[list[str]] = []
 
-        def fake_run(cmd, capture_output=True, text=True, check=False):
+        def fake_run(cmd, capture_output=True, text=True, check=False, timeout=None):
             calls.append(list(cmd))
+            self.assertEqual(timeout, 5.0)
             res = MagicMock()
             res.returncode = 0
             if "scontrols" in cmd:
@@ -203,6 +205,15 @@ class TestUsbDacAutoplay(unittest.TestCase):
         self.assertEqual(adjusted, ["PCM,0"])
         self.assertIn(["amixer", "-c", "1", "sset", "PCM,0", "100%", "unmute"], calls)
         self.assertFalse(any("sset" in c and "Mic,0" in c for c in calls))
+
+    def test_run_pactl_timeout_returns_failure_instead_of_hanging(self) -> None:
+        with patch.object(
+            dac_mod.subprocess,
+            "run",
+            side_effect=subprocess.TimeoutExpired(["pactl"], 5.0),
+        ):
+            res = dac_mod.run_pactl(["list", "short", "sinks"])
+        self.assertEqual(res.returncode, 124)
 
     def test_release_usb_cards_from_pulseaudio(self) -> None:
         fake_cards = [

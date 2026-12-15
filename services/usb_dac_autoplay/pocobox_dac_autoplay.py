@@ -79,7 +79,10 @@ def run_pactl(args: list[str], check: bool = False) -> subprocess.CompletedProce
         cmd = ["su", "-s", "/bin/sh", "user", "-c", f"{env_prefix} {cmd_str}"]
     else:
         cmd = ["/bin/sh", "-c", f"{env_prefix} {cmd_str}"]
-    return subprocess.run(cmd, capture_output=True, text=True, check=check)
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, check=check, timeout=5.0)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, 124, "", "pactl timed out")
 
 
 def _list_pa_short(kind: str) -> list[str]:
@@ -132,8 +135,13 @@ def boost_hardware_mic_preamp() -> None:
     ]
     for name, val in controls:
         try:
-            subprocess.run(["amixer", "-c", "0", "cset", f"name={name}", val], capture_output=True, check=False)
-        except FileNotFoundError:
+            subprocess.run(
+                ["amixer", "-c", "0", "cset", f"name={name}", val],
+                capture_output=True,
+                check=False,
+                timeout=5.0,
+            )
+        except (FileNotFoundError, subprocess.TimeoutExpired):
             return
 
 
@@ -170,8 +178,9 @@ def set_usb_dac_hw_full_volume(card_num: int) -> list[str]:
             capture_output=True,
             text=True,
             check=False,
+            timeout=5.0,
         )
-    except FileNotFoundError:
+    except (FileNotFoundError, subprocess.TimeoutExpired):
         return adjusted
     if res.returncode != 0:
         return adjusted
@@ -179,12 +188,16 @@ def set_usb_dac_hw_full_volume(card_num: int) -> list[str]:
     for match in _AMIXER_SCONTROL_RE.finditer(res.stdout or ""):
         name, idx = match.group(1), match.group(2)
         ctrl = f"{name},{idx}"
-        info = subprocess.run(
-            ["amixer", "-c", str(card_num), "sget", ctrl],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        try:
+            info = subprocess.run(
+                ["amixer", "-c", str(card_num), "sget", ctrl],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=5.0,
+            )
+        except subprocess.TimeoutExpired:
+            continue
         if info.returncode != 0:
             continue
         caps_line = ""
@@ -203,7 +216,10 @@ def set_usb_dac_hw_full_volume(card_num: int) -> list[str]:
             set_args.append("100%")
         if has_pswitch:
             set_args.append("unmute")
-        set_res = subprocess.run(set_args, capture_output=True, text=True, check=False)
+        try:
+            set_res = subprocess.run(set_args, capture_output=True, text=True, check=False, timeout=5.0)
+        except subprocess.TimeoutExpired:
+            continue
         if set_res.returncode == 0:
             adjusted.append(ctrl)
     if adjusted:
@@ -366,17 +382,34 @@ def write_squeezelite_env(output_device: str, extra_args: str, pulse_sink: str |
 
 
 def stop_squeezelite() -> None:
-    subprocess.run(["systemctl", "stop", "pocobox-squeezelite.service"], check=False)
+    try:
+        subprocess.run(["systemctl", "stop", "pocobox-squeezelite.service"], check=False, timeout=15.0)
+    except subprocess.TimeoutExpired:
+        log.warning("systemctl stop pocobox-squeezelite timed out")
 
 
 def restart_squeezelite() -> None:
-    subprocess.run(["systemctl", "restart", "pocobox-squeezelite.service"], check=True)
+    try:
+        subprocess.run(["systemctl", "restart", "pocobox-squeezelite.service"], check=True, timeout=20.0)
+    except subprocess.TimeoutExpired:
+        log.warning("systemctl restart pocobox-squeezelite timed out")
 
 
 def restart_voice_if_active() -> None:
-    res = subprocess.run(["systemctl", "is-active", "--quiet", "pocobox-voice.service"], check=False)
+    try:
+        res = subprocess.run(
+            ["systemctl", "is-active", "--quiet", "pocobox-voice.service"],
+            check=False,
+            timeout=5.0,
+        )
+    except subprocess.TimeoutExpired:
+        log.warning("systemctl is-active pocobox-voice timed out")
+        return
     if res.returncode == 0:
-        subprocess.run(["systemctl", "restart", "pocobox-voice.service"], check=False)
+        try:
+            subprocess.run(["systemctl", "restart", "pocobox-voice.service"], check=False, timeout=20.0)
+        except subprocess.TimeoutExpired:
+            log.warning("systemctl restart pocobox-voice timed out")
 
 
 def wait_for_player(client: LMSClient, timeout: float = 12.0) -> str | None:
