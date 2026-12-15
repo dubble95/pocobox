@@ -216,3 +216,11 @@ ssh pocobox 'systemctl is-active pocobox-voice pocobox-squeezelite pocobox-dac-a
 - **검증 가능성:** 실기기 `/health`의 `openai_configured=false`이고 `/etc/pocobox/voice.env`의 `OPENAI_API_KEY`도 비어 있다. 후보 모델 목록/접근성, 실제 JSON 스키마, 한국어·영어 명령 정확도, 지연과 비용을 기존 모델과 paired 비교할 수 없다.
 - **결정:** **blocked / 미검증 모델 교체 금지**. API 자격 증명 확보 후 ① `gpt-6-luna` Chat Completions JSON 모드와 reasoning 파라미터 호환성 확인, ② `gpt-transcribe` 파일 업로드의 `languages` 대응, ③ 동일 한/영·잡음·code-switching fixture로 정확도/CER/지연/비용 paired 비교, ④ `/health`·`/ready`·dry-run·로컬 우선 및 텍스트 전용 fallback 회귀 검증을 순서대로 수행한다. 현재 기본값과 운영 코드는 변경하지 않는다.
 - **출처:** https://developers.openai.com/api/docs/deprecations , https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra.md#migration-quickstart , https://developers.openai.com/api/docs/guides/transcription.md (모두 2026-12-15 확인).
+
+## 14. 후속 TODO 평가 — D14 postmarketOS v26.12 / Firefox ESR 경로
+
+- **현재:** 실기기 postmarketOS v26.06, Alpine 3.24.4, 저장소는 pmOS v26.06 + Alpine v3.24 main/community, `firefox-esr-153.8.0-r0`이다.
+- **2026-12-15 재확인:** 공식 Alpine v3.24와 v3.25 aarch64 패키지 페이지가 모두 `firefox-esr 153.8.0-r0`을 제공한다. 따라서 v26.12(Alpine 3.25) 경로로 이동해도 ESR 153.9 high impact 수정 확보 문제는 해결되지 않는다.
+- **결정:** **blocked/deferred**. 전체 OS 업그레이드는 이번 실행의 대규모 변경 금지 범위이며, 검증된 부팅 복원 시험 없이 유일한 실기기를 마이그레이션하지 않는다. 저장소 혼합·tarball 설치·v3.25 핀 추가도 하지 않았다.
+- **재개 조건:** 공식 v3.25에 ESR 153.9 이상이 배포되고 별도 부팅 복원 경로가 검증된 뒤, pmOS v26.12로 이동하면서 kiosk 자동 기동, `/display` Now Playing·SSE, `/dashboard`, 터치/회전, Firefox/cage 자동 복구, voice/STT/LMS/Squeezelite/USB DAC 회귀를 함께 검증한다.
+- **출처:** https://pkgs.alpinelinux.org/package/v3.24/community/aarch64/firefox-esr , https://pkgs.alpinelinux.org/package/v3.25/community/aarch64/firefox-esr (2026-12-15 확인).
