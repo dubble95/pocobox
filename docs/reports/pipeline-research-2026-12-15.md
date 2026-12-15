@@ -208,3 +208,11 @@ ssh pocobox 'systemctl is-active pocobox-voice pocobox-squeezelite pocobox-dac-a
 
 - **결정:** **rejected / keep-current**. 최고 후보 130ms도 control 대비 +0.10dB에 그쳐 사전 1dB 기준을 충족하지 못했다. dry-run 회귀는 없었으나 이것만으로 음향 이득을 입증할 수 없다. 운영 150ms를 유지한다.
 - **복원:** 원래 playlist index 11, 위치 129.2747초, pause, volume 100을 최종 상태로 복원하고 delay 150ms와 `/ready` 200을 확인했다.
+
+## 13. 후속 TODO 평가 — D13 OpenAI fallback 모델 마이그레이션
+
+- **공식 일정(2026-12-15 확인):** `gpt-4o-mini`는 2027-01-14 폐지, 권장 대체는 `gpt-6-luna`. `gpt-4o-mini-transcribe`는 2027-02-26 폐지, 권장 대체는 파일 전사 `gpt-transcribe` 또는 실시간 `gpt-live-transcribe`다.
+- **호환성 원인:** 현재 `_openai_text_intent`와 퀴즈 경로는 `/v1/chat/completions` + `response_format: json_object` + `temperature`를 사용한다. `_openai_transcribe`는 `/v1/audio/transcriptions` multipart에 단수 `language=ko`를 보낸다. 공식 transcription 가이드는 `gpt-transcribe`/`gpt-live-transcribe`가 복수 `languages`를 사용하며 **모델 ID만 변경해도 모든 기능이 보존되지 않는다**고 명시한다. 따라서 기본값 문자엘만 바꾸는 변경은 안전하지 않다.
+- **검증 가능성:** 실기기 `/health`의 `openai_configured=false`이고 `/etc/pocobox/voice.env`의 `OPENAI_API_KEY`도 비어 있다. 후보 모델 목록/접근성, 실제 JSON 스키마, 한국어·영어 명령 정확도, 지연과 비용을 기존 모델과 paired 비교할 수 없다.
+- **결정:** **blocked / 미검증 모델 교체 금지**. API 자격 증명 확보 후 ① `gpt-6-luna` Chat Completions JSON 모드와 reasoning 파라미터 호환성 확인, ② `gpt-transcribe` 파일 업로드의 `languages` 대응, ③ 동일 한/영·잡음·code-switching fixture로 정확도/CER/지연/비용 paired 비교, ④ `/health`·`/ready`·dry-run·로컬 우선 및 텍스트 전용 fallback 회귀 검증을 순서대로 수행한다. 현재 기본값과 운영 코드는 변경하지 않는다.
+- **출처:** https://developers.openai.com/api/docs/deprecations , https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra.md#migration-quickstart , https://developers.openai.com/api/docs/guides/transcription.md (모두 2026-12-15 확인).
