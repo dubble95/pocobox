@@ -224,3 +224,12 @@ ssh pocobox 'systemctl is-active pocobox-voice pocobox-squeezelite pocobox-dac-a
 - **결정:** **blocked/deferred**. 전체 OS 업그레이드는 이번 실행의 대규모 변경 금지 범위이며, 검증된 부팅 복원 시험 없이 유일한 실기기를 마이그레이션하지 않는다. 저장소 혼합·tarball 설치·v3.25 핀 추가도 하지 않았다.
 - **재개 조건:** 공식 v3.25에 ESR 153.9 이상이 배포되고 별도 부팅 복원 경로가 검증된 뒤, pmOS v26.12로 이동하면서 kiosk 자동 기동, `/display` Now Playing·SSE, `/dashboard`, 터치/회전, Firefox/cage 자동 복구, voice/STT/LMS/Squeezelite/USB DAC 회귀를 함께 검증한다.
 - **출처:** https://pkgs.alpinelinux.org/package/v3.24/community/aarch64/firefox-esr , https://pkgs.alpinelinux.org/package/v3.25/community/aarch64/firefox-esr (2026-12-15 확인).
+
+## 15. 후속 TODO 실행 — D15 kiosk Firefox policy hardening
+
+- **원인 확인:** 실기기 Firefox ESR 153.8.0은 `/usr/lib/firefox-esr/distribution/policies.json`에 telemetry/Pocket/기본 검색/uBlock 등 기본 보호가 있었지만 Firefox 계정, 폼 기록, 비밀번호 저장/공개, 프로필 import/refresh, private browsing, 기본 브라우저 확인, network prediction은 kiosk 용도에 맞게 제한되지 않았다. 카메라·마이크·위치·알림·screenshare 신규 권한 요청도 차단되지 않았다.
+- **수정:** `infra/display/policies.json`에 PocoBox overlay 정책만 두고, deploy 시 배포판의 기존 global policy JSON을 읽어 동일 키는 PocoBox 값으로 덮고 나머지는 보존한 병합 파일을 `/etc/firefox/policies/policies.json`에 원자적으로 설치한다. 이렇게 해야 system-wide policy가 distribution policy를 가리지 않아 기존 uBlock·telemetry·검색 보호를 잃지 않는다. 정책 overlay는 계정·폼·비밀번호·프로필·기본 브라우저·network prediction을 제한하고 camera/microphone/location/notifications/screen-share의 신규 요청을 block+lock한다. 자동 업데이트는 Alpine 패키지 관리를 따르므로 `AppAutoUpdate`·`BackgroundAppUpdate`를 끈다.
+- **브라우저 정책 확인:** headless ESR로 `about:policies`를 렌더링해 신규 overlay와 기존 `DisableTelemetry`·`DisablePocket`·`DisableFirefoxStudies`·`ExtensionSettings`·`SearchEngines`가 함께 Active임을 확인했고 정책 파싱 오류는 없었다.
+- **실기기 회귀:** 배포 후 `/health`·`/ready`·`/display`·`/dashboard`가 모두 HTTP 200이고 `ready=true`, LMS/STT dependency가 모두 true였다. `/display/events`는 `: connected`, 실제 화면 screenshot은 Now Playing UI를 정상 렌더링했다. `/display/rotate`로 270°→normal→auto를 적용해 각각 `ok=true`를 받았고 autorotate service는 active였다. Firefox PID를 강제 종료한 뒤 8초 안에 새 PID가 시작되고 `/display`가 다시 200이 되었으며 touch shim `libpocobox_cage_touch`도 복구 프로세스에 재로드됐다.
+- **자동화 회귀:** 오프라인 전체 317테스트(skipped=3), live E2E 3/3, 실기기 `dry_run` 명령 100/100 통과. dry-run은 HTTP·STT·의도 경로의 p50 1086.08ms, p95 2282.46ms였다.
+- **결정:** **adopted**. kiosk 전용 Firefox의 계정·개인 데이터·권한 surface를 줄이면서 기존 배포판 보호를 보존했고, 표시·SSE·회전·터치 shim·자동 복구·음성 경로 회귀가 없다.

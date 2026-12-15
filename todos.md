@@ -4,7 +4,6 @@
 
 - TODO-2026-12-15 (D13): OpenAI fallback 모델 마이그레이션. `gpt-4o-mini`는 2027-01-14, `gpt-4o-mini-transcribe`는 2027-02-26 폐지 예정이므로 `gpt-6-luna` 및 `gpt-transcribe`/`gpt-live-transcribe`로 사전 전환을 계획·검증한다. 공식 deprecations 문서: https://developers.openai.com/api/docs/deprecations (2026-12-15 확인). 로컬 우선·텍스트 전용 cloud fallback 정책은 유지하고, 전환 후 음성 명령 회귀와 `/health`·`/ready`·dry-run을 재검증한다. — 2026-12-15 공식 transcription 가이드에서 `gpt-transcribe`/`gpt-live-transcribe`는 기존 단수 `language` 대신 복수 `languages`를 사용하고, 모델 ID만 바꿔도 기능이 보존되지 않는다는 점을 확인했다. 실기기 `OPENAI_API_KEY`는 비어 있어 후보 모델 접근성·응답 스키마·한/영 명령 품질·지연·비용 paired 검증이 불가능하므로 **blocked**로 보류한다. API 자격 증명 확보 후 `gpt-6-luna` Chat Completions JSON 모드와 `gpt-transcribe` 파일 업로드 파라미터를 코드에서 대응하고 대표 명령 A/B를 통과하기 전까지 현행 모델 기본값과 로컬 우선 정책을 변경하지 않는다.
 - TODO-2026-12-15 (D14): postmarketOS v26.12(Alpine 3.25) 경로 및 Firefox ESR 백포트 갱신 계획. Alpine v3.24·v3.25 모두 firefox-esr 153.8.0-r0만 제공해 ESR 153.9(high impact)가 차단된 상태이므로, pmOS v26.12 마이그레이션 시 ESR 153.9 이상 확보 여부·kiosk 호환성·자동 복구를 함께 검증한다. — 2026-12-15 공식 Alpine 패키지 페이지와 실기기 `apk policy`를 재확인했으나 v3.24·v3.25 모두 153.8.0-r0이므로 **blocked/deferred**다. v26.06→v26.12 전체 OS 업그레이드는 이번 실행의 대규모 변경 금지 범위에 해당하고 ESR 보안 패치도 해결하지 못하므로 저장소·OS·패키지를 변경하지 않는다. 공식 v3.25에 ESR 153.9 이상이 들어오고 별도 검증된 부팅 복원 경로가 확보된 뒤 kiosk `/display`·`/dashboard`·SSE·터치/회전·Firefox/cage 자동 복구와 서비스 회귀를 함께 검증한다.
-- TODO-2026-12-15 (D15): kiosk `policies.json` 보안 하드닝. Firefox kiosk 프로파일에 최소 권한·보안 정책을 적용해 공격 표면을 줄이되 `/display`·`/dashboard`·SSE·터치/회전·자동 복구가 깨지지 않는지 실기기에서 검증한다. **deferred**.
 
 ## 2026-12-14 후속 실험
 
