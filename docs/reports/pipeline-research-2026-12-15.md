@@ -273,3 +273,9 @@ ssh pocobox 'systemctl is-active pocobox-voice pocobox-squeezelite pocobox-dac-a
 - 2026-12-15 PyPI 최신 버전은 **2.0.4**, GitHub의 최신 일반 버전 tag도 **v2.0.4(2026-12-09)**다. `js-vad`는 별도 자산 tag이며 Python 안정 버전 상승이 아니다.
 - Supertonic 비유한 duration/파형 길이 가드 PR k2-fsa/sherpa-onnx#4258, FireRedVAD export #4467, C++ runtime #4476은 모두 2026-12-10~11에 master 병합됐지만 v2.0.5+ 안정 릴리스는 아직 없다.
 - **결정:** **blocked 유지**. master를 임의 빌드해 paired 실험하는 것은 TODO의 안정 릴리스 전제와 미검증 모델 교체 금지에 맞지 않는다. 운영 sherpa-onnx 2.0.4·SenseVoice 2024-07-17 INT8·`lang=ko`·`cpuset=4-7`은 변경하지 않는다.
+
+## 19. 후속 TODO 재확인 — D10 Firefox ESR 보안 패키지
+
+- 2026-12-15 공식 Alpine v3.24/aarch64 패키지 페이지와 실기기 `apk policy firefox-esr`이 모두 **153.8.0-r0**을 나타낸다. v3.25/aarch64도 같은 버전이므로 D14 경로로도 해결되지 않는다.
+- Mozilla `mfsa2026-138`의 ESR 153.9 high impact 수정은 여전히 **미해결**이다. 저장소 혼합·tarball 설치·OS 전체 업그레이드는 TODO와 이번 실행 제약에 위배되므로 적용하지 않았다.
+- **결정:** **blocked 유지**. 공식 v3.24에 153.9.0-r0 이상이 배포되면 동일 ESR 패키지만 업데이트하고 D15에서 채택한 policy 병합이 새 패키지의 distribution policy와도 유지되는지 함께 확인한다. 이어 kiosk `/display`·`/dashboard`·SSE·터치/회전·Firefox/cage 자동 복구를 재검증한다.
