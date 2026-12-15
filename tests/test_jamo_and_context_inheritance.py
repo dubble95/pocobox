@@ -9,7 +9,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "services"))
 
-from voice_control.aliases import expand_tidal_queries
+from voice_control.aliases import expand_tidal_queries, normalize_asr_text
 from voice_control.context import ConversationContext
 from voice_control.intent_schema import IntentAction
 from voice_control.jamo_util import (
@@ -70,6 +70,24 @@ class TestJamoPhoneticMatching(unittest.TestCase):
         # "잘코스키" should fuzzy-match "차이코프스키" and emit "Tchaikovsky"
         expanded = expand_tidal_queries("잘코스키")
         self.assertTrue(any("Tchaikovsky" in c for c in expanded))
+
+    def test_alias_expansion_uses_token_boundaries_and_soundtrack_aliases(self) -> None:
+        # Korean soundtrack queries map to TIDAL-friendly English OST queries.
+        self.assertEqual(expand_tidal_queries("라라랜드 오에스티")[0], "La La Land OST")
+        self.assertEqual(expand_tidal_queries("아라랜드 오에스티")[0], "La La Land OST")
+        self.assertEqual(expand_tidal_queries("겨울왕국 오에스티")[0], "Frozen OST")
+        self.assertEqual(expand_tidal_queries("탑건 매버릭 오에스티")[0], "Top Gun Maverick OST")
+        # Substring alias matches inside longer words must not corrupt the query.
+        winter = expand_tidal_queries("겨울왕국 오에스티")
+        self.assertNotIn("Winter 왕국 오에스티", winter)
+        aladdin = expand_tidal_queries("알라딘 오에스티")
+        self.assertNotIn("DEAN 알라 오에스티", aladdin)
+        self.assertEqual(aladdin[0], "Aladdin A Whole New World")
+        # Existing ASR trailing-syllable tolerance stays intact.
+        self.assertIn("Coldplay Yellow", expand_tidal_queries(normalize_asr_text("콜드 플레이느 옐로우")))
+        self.assertIn("Ed Sheeran Shape of You", expand_tidal_queries(normalize_asr_text("에드 시런느 셰이프 오브 유")))
+        # Classical partitive translation remains intact with token-boundary matching.
+        self.assertEqual(expand_tidal_queries("호두까기 인형 중 트레팍")[0], "The Nutcracker Trepak")
 
 
 class TestConversationContextSlotInheritance(unittest.TestCase):
@@ -243,6 +261,61 @@ class TestConversationContextSlotInheritance(unittest.TestCase):
         self.assertIn("statLrnApplied", DASHBOARD_HTML)
         self.assertIn("pollLearningEntries", DASHBOARD_HTML)
         self.assertIn("forgetLearningEntry", DASHBOARD_HTML)
+
+    def test_weather_followup_prefix_suffix_and_umbrella_inherit_location(self) -> None:
+        self.ctx.record_turn(
+            role="assistant",
+            text="현재 판교 기온은 12도입니다.",
+            action=IntentAction.WEATHER.value,
+            query="판교",
+            location="판교",
+        )
+        for text in ("그럼 내일은?", "그러면 내일은?", "내일은 어때?", "그럼 주말은?", "우산 챙겨야 돼?"):
+            intent = parse_command(text, context=self.ctx)
+            self.assertEqual(intent.action, IntentAction.WEATHER, text)
+            self.assertEqual(intent.query, "판교", text)
+            self.assertEqual(intent.provider, "context-weather-inheritance", text)
+
+    def test_restart_current_track_from_context(self) -> None:
+        self.ctx.record_turn(
+            role="assistant",
+            text="TIDAL [songs] '밤편지' 재생 시작",
+            action=IntentAction.PLAY_SEARCH.value,
+            query="IU Through the Night",
+            display_query="아이유 밤편지",
+            track_title="밤편지",
+            artist="아이유",
+        )
+        for text in ("처음부터 틀어줘", "처음부터"):
+            intent = parse_command(text, context=self.ctx)
+            self.assertEqual(intent.action, IntentAction.PLAY_SEARCH, text)
+            self.assertEqual(intent.query, "IU Through the Night", text)
+            self.assertEqual(intent.provider, "context-restart-current", text)
+
+    def test_another_song_with_this_artist_prefix(self) -> None:
+        self.ctx.record_turn(
+            role="assistant",
+            text="아이유의 좋은날을 재생합니다.",
+            action=IntentAction.PLAY_SEARCH.value,
+            query="IU Good Day",
+            artist="아이유",
+        )
+        intent = parse_command("이 가수 다른 노래", context=self.ctx)
+        self.assertEqual(intent.action, IntentAction.PLAY_SEARCH)
+        self.assertEqual(intent.query, "IU")
+        self.assertEqual(intent.provider, "context-artist-another-song")
+
+    def test_volume_followup_jogeumman_deo(self) -> None:
+        self.ctx.record_turn(
+            role="assistant",
+            text="볼륨을 10% 올렸습니다.",
+            action=IntentAction.VOLUME_UP.value,
+            volume_delta=10,
+        )
+        intent = parse_command("조금만 더", context=self.ctx)
+        self.assertEqual(intent.action, IntentAction.VOLUME_UP)
+        self.assertEqual(intent.delta, 5)
+        self.assertEqual(intent.provider, "context-volume-inheritance")
 
     def test_local_slm_payload_includes_gbnf_grammar(self) -> None:
         from unittest.mock import MagicMock

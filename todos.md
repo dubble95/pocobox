@@ -1,5 +1,10 @@
 # TODO
 
+## 2026-12-15 후속 실험 (2차)
+
+- TODO-2026-12-15 (D16): Gemini 3.5 Flash-Lite 전환 재평가. 실기기에서 접근 가능함을 확인했고 synthetic 10건 paired 1차에서 정확도 7/10 동일·성공 응답 p50 1671ms vs 5622ms로 더 빨랐지만, 추가 2라운드에서 HTTP 503 오류가 6/22 vs 1/22로 더 잦았다. 운영 `_http_json`의 1회 재시도를 포함한 동일 조건 paired 반복(각 30건 이상)에서 정확도·오류율·p50/p95를 측정해 오류율 가드레일을 통과할 때만 `GEMINI_MODEL` 기본값과 `/etc/pocobox/voice.env`를 전환한다. 전환 시 `gemini-3.1-flash-lite` 폐지 일정(2027-05-07)과 비용·quota를 함께 확인하고 로컬 우선·텍스트 전용 fallback·구조화 JSON 검증을 유지한다.
+- TODO-2026-12-15 (V26): 호출부호 확인 청크/게이트 튜닝 재평가. 실기기 wake clip replay에서 `confirm_chunks=1`은 중앙값 지연 이득이 없고(1800ms 동일) FP가 증가(14→19)해 기각했으며, 녹음 클립은 트리거 직전 2초 링 버퍼만 포함해 격리 재생 recall이 낮고 Vosk 상태 순서 의존성이 커 절대 지표로 부적합했다. 라이브 리스너와 동일한 연속 스트림 replay(긴 배경음 포함)와 24시간 telemetry의 quiet TV 오탐(7건)을 기준으로 confirm/gate 후보를 재실험한다. 그 전까지 운영 `VOICE_WAKE_CONFIRM_CHUNKS=2`·동적 게이트를 유지한다.
+
 ## 2026-12-15 후속 실험
 
 - TODO-2026-12-15 (D13): OpenAI fallback 모델 마이그레이션. `gpt-4o-mini`는 2027-01-14, `gpt-4o-mini-transcribe`는 2027-02-26 폐지 예정이므로 `gpt-6-luna` 및 `gpt-transcribe`/`gpt-live-transcribe`로 사전 전환을 계획·검증한다. 공식 deprecations 문서: https://developers.openai.com/api/docs/deprecations (2026-12-15 확인). 로컬 우선·텍스트 전용 cloud fallback 정책은 유지하고, 전환 후 음성 명령 회귀와 `/health`·`/ready`·dry-run을 재검증한다. — 2026-12-15 공식 transcription 가이드에서 `gpt-transcribe`/`gpt-live-transcribe`는 기존 단수 `language` 대신 복수 `languages`를 사용하고, 모델 ID만 바꿔도 기능이 보존되지 않는다는 점을 확인했다. 실기기 `OPENAI_API_KEY`는 비어 있어 후보 모델 접근성·응답 스키마·한/영 명령 품질·지연·비용 paired 검증이 불가능하므로 **blocked**로 보류한다. API 자격 증명 확보 후 `gpt-6-luna` Chat Completions JSON 모드와 `gpt-transcribe` 파일 업로드 파라미터를 코드에서 대응하고 대표 명령 A/B를 통과하기 전까지 현행 모델 기본값과 로컬 우선 정책을 변경하지 않는다.

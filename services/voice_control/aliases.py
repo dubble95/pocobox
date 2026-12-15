@@ -631,6 +631,22 @@ TRACK_ALIASES: dict[str, list[str]] = {
     # Schubert's art song "Erlkönig" (가곡 '마왕'). 한국어 제목만으로는 TIDAL 검색에
     # 걸리지 않으므로 정식 영어 제목과 음역 변형을 후보로 등록한다.
     "마왕": ["Erlkönig", "Erlkonig", "Schubert Erlkönig", "마왕"],
+    # Korean movie/soundtrack titles -> TIDAL-friendly English OST queries.
+    # "오에스티" is normalized to "OST" before alias matching in expand_tidal_queries().
+    "라라랜드": ["La La Land OST", "La La Land"],
+    "아라랜드": ["La La Land OST", "La La Land"],  # ASR drops the initial ㄹ (observed 2026-12-11)
+    "인터스텔라": ["Interstellar OST", "Interstellar"],
+    "위플래쉬": ["Whiplash Hank Levy", "Whiplash OST"],
+    "겨울왕국": ["Frozen OST"],
+    "스타워즈": ["Star Wars OST"],
+    "탑건 매버릭": ["Top Gun Maverick OST", "Top Gun Anthem"],
+    "탑건": ["Top Gun Maverick OST", "Top Gun Anthem"],
+    "해리포터": ["Harry Potter Hedwig's Theme", "Harry Potter OST"],
+    "미녀와 야수": ["Beauty and the Beast OST"],
+    "알라딘": ["Aladdin A Whole New World", "Aladdin OST"],
+    "모아나": ["Moana OST"],
+    "주토피아": ["Zootopia OST"],
+    "코코": ["Coco Remember Me", "Coco OST"],
 }
 # Korean mood/genre -> TIDAL friendly search keywords
 GENRE_MOOD_ALIASES: dict[str, list[str]] = {
@@ -726,12 +742,99 @@ def strip_wake_prefix(text: str) -> tuple[str, bool]:
     return clean.strip(), False
 
 
+# Korean particles that may be attached directly to an alias token (e.g. "아이유의", "밤편지를").
+_KO_PARTICLE_SUFFIXES: tuple[str, ...] = (
+    "에서", "으로", "에게", "한테", "까지", "부터", "처럼", "보다",
+    "의", "가", "이", "는", "은", "를", "을", "에", "로", "와", "과", "도", "만", "야", "아", "요",
+)
+
+
+def _token_alias_prefix_len(token: str, key: str, *, allow_noise_suffix: bool = False) -> int:
+    """Return len(key) when token equals key or is key + a Korean particle suffix, else 0."""
+    if token == key:
+        return len(key)
+    if token.startswith(key):
+        suffix = token[len(key):]
+        if suffix in _KO_PARTICLE_SUFFIXES:
+            return len(key)
+        # SenseVoice occasionally appends a single stray Hangul syllable (e.g. "콜드플레이느").
+        if (
+            allow_noise_suffix
+            and len(key) >= 3
+            and len(suffix) == 1
+            and "가" <= suffix <= "힣"
+        ):
+            return len(key)
+    return 0
+
+
+def _find_alias_span(text: str, key: str, *, allow_noise_suffix: bool = False) -> tuple[int, int, int] | None:
+    """Find key as whole token(s) in text.
+
+    Returns (start, key_end, token_end) offsets, where key_end excludes any attached Korean
+    particle suffix and token_end covers the whole final token. Substring matches inside a
+    longer word (e.g. '딘' in '알라딘', '겨울' in '겨울왕국') are rejected.
+    """
+    key_parts = key.split()
+    if not key_parts or not text:
+        return None
+    tokens = [(m.group(0), m.start(), m.end()) for m in re.finditer(r"\S+", text)]
+    n = len(key_parts)
+    for i in range(len(tokens) - n + 1):
+        ok = True
+        matched_len = 0
+        for j, kp in enumerate(key_parts):
+            tok = tokens[i + j][0]
+            if j < n - 1:
+                if tok != kp:
+                    ok = False
+                    break
+            else:
+                matched_len = _token_alias_prefix_len(
+                    tok, kp, allow_noise_suffix=allow_noise_suffix
+                )
+                if not matched_len:
+                    ok = False
+                    break
+        if ok:
+            last_tok, last_start, last_end = tokens[i + n - 1]
+            key_end = last_start + matched_len
+            return tokens[i][1], key_end, last_end
+    return None
+
+
+_SOUNDTRACK_TERMS: tuple[tuple[str, str], ...] = (
+    ("오에스티", "OST"),
+    ("ost", "OST"),
+    ("사운드트랙", "Soundtrack"),
+)
+
+
+def _translate_soundtrack_terms(text: str) -> str:
+    """Normalize standalone soundtrack tokens (e.g. '오에스티' -> 'OST') without touching longer words."""
+    def _repl(m: re.Match[str]) -> str:
+        tok = m.group(0)
+        low = tok.lower()
+        for ko, en in _SOUNDTRACK_TERMS:
+            if low == ko:
+                return en
+            if low.startswith(ko) and tok[len(ko):] in _KO_PARTICLE_SUFFIXES:
+                return en + tok[len(ko):]
+        return tok
+
+    return re.sub(r"\S+", _repl, text)
+
+
 def _translate_classical_terms(text: str) -> str:
     """Translate Korean classical music work terms and numbering (e.g. '피아노협주곡 1번' / '피아노 협주 일번' -> 'Piano Concerto No. 1')."""
     out = text
-    for ko, en in _CLASSICAL_WORK_TERMS:
-        if ko in out:
-            out = out.replace(ko, f" {en} ")
+    for ko, en in sorted(_CLASSICAL_WORK_TERMS, key=lambda kv: len(kv[0]), reverse=True):
+        while True:
+            span = _find_alias_span(out, ko)
+            if span is None:
+                break
+            start, key_end, _token_end = span
+            out = out[:start] + en + out[key_end:]
     out = _SINO_WORK_NUM_RE.sub(
         lambda m: f" No. {10 if m.group(1) == '십' else _SINO_DIGITS[m.group(1)]} ",
         out,
@@ -751,7 +854,7 @@ def _translate_classical_terms(text: str) -> str:
 
 def expand_tidal_queries(query: str) -> list[str]:
     """Generate ordered TIDAL-friendly search candidates (English/canonical first for K-pop & classical)."""
-    q = query.strip()
+    q = _translate_soundtrack_terms(query.strip())
     if not q:
         return []
 
@@ -787,18 +890,20 @@ def expand_tidal_queries(query: str) -> list[str]:
         add(f"{work_raw} {part_raw}")
 
     # Check artist + track / combined phrase substitution
-    matched_artists: list[tuple[str, list[str]]] = []
-    matched_tracks: list[tuple[str, list[str]]] = []
+    matched_artists: list[tuple[str, list[str], tuple[int, int, int]]] = []
+    matched_tracks: list[tuple[str, list[str], tuple[int, int, int]]] = []
     matched_moods: list[tuple[str, list[str]]] = []
 
     for k in sorted(ARTIST_ALIASES, key=len, reverse=True):
-        if k in q:
-            matched_artists.append((k, ARTIST_ALIASES[k]))
+        span = _find_alias_span(q, k, allow_noise_suffix=True)
+        if span is not None:
+            matched_artists.append((k, ARTIST_ALIASES[k], span))
             break
 
     for k in sorted(TRACK_ALIASES, key=len, reverse=True):
-        if k in q:
-            matched_tracks.append((k, TRACK_ALIASES[k]))
+        span = _find_alias_span(q, k, allow_noise_suffix=True)
+        if span is not None:
+            matched_tracks.append((k, TRACK_ALIASES[k], span))
             break
 
     is_classical_work = bool(_CLASSICAL_WORK_GUARD_RE.search(q) or _CLASSICAL_BALLADE_RE.search(q))
@@ -814,15 +919,15 @@ def expand_tidal_queries(query: str) -> list[str]:
 
     # If both artist and track matched (e.g., "아이유 밤편지" -> "IU Through the Night")
     if matched_artists and matched_tracks:
-        a_key, a_vals = matched_artists[0]
-        t_key, t_vals = matched_tracks[0]
+        a_key, a_vals, _a_span = matched_artists[0]
+        t_key, t_vals, _t_span = matched_tracks[0]
         add(f"{a_vals[0]} {t_vals[0]}")
         add(t_vals[0])
         add(f"{a_vals[0]} {t_key}")
         add(a_vals[0])
     elif matched_artists:
-        a_key, a_vals = matched_artists[0]
-        rem = q.replace(a_key, "").strip()
+        a_key, a_vals, (a_start, _a_key_end, a_token_end) = matched_artists[0]
+        rem = (q[:a_start] + q[a_token_end:]).strip()
         if rem:
             translated_rem = _translate_classical_terms(rem)
             if translated_rem != rem:
@@ -832,10 +937,19 @@ def expand_tidal_queries(query: str) -> list[str]:
         for av in a_vals:
             add(av)
     elif matched_tracks:
-        t_key, t_vals = matched_tracks[0]
-        rem = q.replace(t_key, "").strip()
+        t_key, t_vals, (t_start, _t_key_end, t_token_end) = matched_tracks[0]
+        rem = (q[:t_start] + q[t_token_end:]).strip()
         if rem:
-            add(f"{rem} {t_vals[0]}")
+            rem_l = rem.lower()
+            if rem_l in ("ost", "soundtrack"):
+                # e.g. "라라랜드 오에스티" -> alias "La La Land OST"; don't reorder into "OST La La Land".
+                if not any(rem_l in tv.lower() for tv in t_vals):
+                    add(f"{t_vals[0]} {rem}")
+            else:
+                translated_rem = _translate_classical_terms(rem)
+                if translated_rem != rem:
+                    add(f"{translated_rem} {t_vals[0]}")
+                add(f"{rem} {t_vals[0]}")
         for tv in t_vals:
             add(tv)
     elif matched_moods:

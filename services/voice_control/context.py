@@ -40,21 +40,40 @@ _CORRECTION_PREFIX_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Relative music continuation cues (e.g. "다른 거", "딴 노래", "다른 노래", "다른 노래로 바꿔줘")
+# Relative music continuation cues (e.g. "다른 거", "딴 노래", "이 가수 다른 노래", "다른 노래로 바꿔줘")
 _ANOTHER_SONG_RE = re.compile(
-    r"^(?:다른\s*(?:곡|노래|음악|거|트랙)|딴\s*(?:곡|노래|음악|거)|다른\s*걸로|딴\s*걸로)(?:\s*(?:으로|로))?(?:\s+(?:틀어|재생|들려|플레이|켜|바꿔).*)?$",
+    r"^(?:(?:이|그|같은)\s*(?:가수|아티스트|싱어)(?:의)?\s+)?"
+    r"(?:다른\s*(?:곡|노래|음악|거|트랙)|딴\s*(?:곡|노래|음악|거)|다른\s*걸로|딴\s*걸로)"
+    r"(?:\s*(?:으로|로))?(?:\s+(?:틀어|재생|들려|플레이|켜|바꿔).*)?$",
     re.IGNORECASE,
 )
 
-# Relative volume delta continuation cues (e.g. "조금 더", "더", "한번 더", "살짝 더")
+# Restart-current-track cues (e.g. "처음부터", "처음부터 다시 틀어줘")
+_RESTART_RE = re.compile(
+    r"^(?:다시\s*)?처음부터(?:\s*(?:다시|틀어|재생|들려|켜|플레이)(?:\s*(?:줘|주세요|줄래))?)?$",
+    re.IGNORECASE,
+)
+
+# Relative volume delta continuation cues (e.g. "조금 더", "조금만 더", "더", "한번 더", "살짝 더")
 _RELATIVE_VOLUME_RE = re.compile(
-    r"^(?:더|조금\s*더|살짝\s*더|많이\s*더|한\s*번\s*더|한번\s*더)(?:\s*(?:작게|크게|줄여|올려|내려|키워|낮춰))?$",
+    r"^(?:더|(?:조금|살짝|좀)\s*(?:만)?\s*더|많이\s*더|한\s*번\s*더|한번\s*더)"
+    r"(?:\s*(?:작게|크게|줄여|올려|내려|키워|낮춰))?$",
     re.IGNORECASE,
 )
 
-# Weather follow-up cues (e.g. "내일은?", "비 와?", "우산 필요해?", "주말은?")
+# Weather follow-up cues (e.g. "내일은?", "그럼 내일은?", "내일은 어때?", "비 와?", "우산 챙겨야 돼?", "주말은?")
 _WEATHER_FOLLOWUP_RE = re.compile(
-    r"^(?:내일은|모레는|주말은|오늘\s*밤은|오후는|비\s*와\??|눈\s*와\??|우산\s*필요해\??|기온은\??|많이\s*추워\??|많이\s*더워\??|미세먼지는\??)$",
+    r"^(?:(?:그럼|그러면|그런데|그래서|그리고)\s+)?"
+    r"(?:"
+    r"(?:내일|모레|주말|오늘\s*밤|오늘\s*아침|오늘\s*저녁|오후|아침|저녁)\s*(?:은|는|도)?"
+    r"|비\s*(?:와|와요|오나|올까)\??"
+    r"|눈\s*(?:와|와요|오나|올까)\??"
+    r"|우산\s*(?:챙겨야\s*(?:돼|되|해|하나)|챙겨|필요해|필요한가|가져가야\s*(?:돼|해))\??"
+    r"|기온\s*(?:은|는)?\??"
+    r"|대기질\s*(?:은|는)?\??|미세먼지\s*(?:는|은)?\??"
+    r"|(?:많이\s*)?(?:추워|더워|춥니|덥니)\??"
+    r")"
+    r"(?:\s*(?:어때|어때요|어떄|어떤가|어떨까|알려\s*(?:줘|주세요)))?\??$",
     re.IGNORECASE,
 )
 
@@ -173,7 +192,7 @@ class ConversationContext:
                 action = IntentAction(self.last_volume_action)
 
             base_delta = abs(self.last_volume_delta or 10)
-            if "조금" in low or "살짝" in low:
+            if "조금" in low or "살짝" in low or low.startswith("좀"):
                 delta_val = 5
             elif "많이" in low:
                 delta_val = 20
@@ -229,7 +248,28 @@ class ConversationContext:
         # 4. Music Continuation / Correction ("다른 거", "그거 말고 밤편지")
         # -------------------------------------------------------------
         if self.is_recent_music_playback():
-            # 4a. "다른 노래", "딴 거 틀어줘", "다른 노래로 바꿔줘" -> inherit artist or genre/playlist
+            # 4a0. "처음부터", "처음부터 다시 틀어줘" -> replay the last requested track
+            if _RESTART_RE.match(clean_text):
+                if self.last_artist and self.last_track_title:
+                    restart_target = f"{self.last_artist} {self.last_track_title}".strip()
+                else:
+                    restart_target = (self.last_query or self.last_track_title or "").strip()
+                if restart_target:
+                    expanded = expand_tidal_queries(restart_target)
+                    primary = expanded[0] if expanded else restart_target
+                    return VoiceIntent(
+                        action=IntentAction.PLAY_SEARCH,
+                        raw_text=raw_text,
+                        query=primary,
+                        fallback_queries=expanded[1:] if len(expanded) > 1 else [],
+                        display_query=self.last_display_query or restart_target,
+                        search_type=self.last_search_type or "track",
+                        confidence=0.93,
+                        provider="context-restart-current",
+                        wake_word_detected=wake_detected,
+                    )
+
+            # 4a. "다른 노래", "딴 거 틀어줘", "이 가수 다른 노래", "다른 노래로 바꿔줘" -> inherit artist or genre/playlist
             if _ANOTHER_SONG_RE.match(clean_text):
                 if self.last_artist:
                     expanded = expand_tidal_queries(self.last_artist)
