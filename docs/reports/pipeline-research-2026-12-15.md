@@ -233,3 +233,18 @@ ssh pocobox 'systemctl is-active pocobox-voice pocobox-squeezelite pocobox-dac-a
 - **실기기 회귀:** 배포 후 `/health`·`/ready`·`/display`·`/dashboard`가 모두 HTTP 200이고 `ready=true`, LMS/STT dependency가 모두 true였다. `/display/events`는 `: connected`, 실제 화면 screenshot은 Now Playing UI를 정상 렌더링했다. `/display/rotate`로 270°→normal→auto를 적용해 각각 `ok=true`를 받았고 autorotate service는 active였다. Firefox PID를 강제 종료한 뒤 8초 안에 새 PID가 시작되고 `/display`가 다시 200이 되었으며 touch shim `libpocobox_cage_touch`도 복구 프로세스에 재로드됐다.
 - **자동화 회귀:** 오프라인 전체 317테스트(skipped=3), live E2E 3/3, 실기기 `dry_run` 명령 100/100 통과. dry-run은 HTTP·STT·의도 경로의 p50 1086.08ms, p95 2282.46ms였다.
 - **결정:** **adopted**. kiosk 전용 Firefox의 계정·개인 데이터·권한 surface를 줄이면서 기존 배포판 보호를 보존했고, 표시·SSE·회전·터치 shim·자동 복구·음성 경로 회귀가 없다.
+
+## 16. 후속 TODO 실험 — D04 Gemini structured outputs
+
+- **사전 설계:** 한 변수만 `generationConfig.responseSchema` 추가. control은 현행 `responseMimeType: application/json`, candidate는 허용 intent enum과 `action/query/answer/fallback_queries/confidence` 필수 스키마다. 로컬 `_intent_from_llm_payload` 검증과 텍스트 전용 fallback은 유지한다. 성공률·스키마 유효율·`answer_qa`/`unknown` 정확도·지연을 비교하고 오분류 증가 시 기각한다.
+- **샘플:** synthetic `answer_qa` 질문("서울에서 부산까지 KTX로 얼마나 걸려?")과 `unknown` ambient 문장("오늘 아침 식빵이 좀 눅눅했어") 각각 3쌍, 총 12회. 호출 간 6.1초 간격, 15초 timeout, 개인 음성·로그·사용자 데이터는 전송하지 않았다.
+
+| 지표 | baseline | responseSchema candidate |
+| --- | ---: | ---: |
+| HTTP/API 성공 | 6/6 | 6/6 |
+| JSON·스키마 유효 | 6/6 | 6/6 |
+| 기대 action 일치 | **6/6** | **3/6** |
+| 성공 응답 p50 | 2337.7ms | 2934.9ms |
+
+- **원인:** 후보는 `answer`를 필수로 요구했기 때문에 ambient 문장 3/3도 `answer_qa`로 분류했다. control은 같은 문장을 3/3 `unknown`으로 유지했다. 이는 structured output 자체가 항상 나쁘다는 뜻이 아니라, 이번 필수 필드 설계가 의미 분류를 왜곡했다는 결과다.
+- **결정:** **rejected**. 스키마 유효율 이득은 없고 의도 회귀와 지연 증가가 있어 현행 JSON MIME + 로컬 검증 경로를 유지한다. 운영 코드·모델·quota·로컬 우선·텍스트 전용 fallback은 변경하지 않았다.
