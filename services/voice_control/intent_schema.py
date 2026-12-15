@@ -47,6 +47,7 @@ class VoiceIntent:
     volume: int | None = None
     delta: int | None = None
     enabled: bool | None = None
+    repeat_one: bool = False
     confidence: float = 1.0
     provider: str = "rule"
     wake_word_detected: bool = False
@@ -89,6 +90,7 @@ class VoiceIntent:
             volume=self.volume,
             delta=self.delta,
             enabled=self.enabled,
+            repeat_one=self.repeat_one,
             confidence=self.confidence,
             provider=self.provider,
             wake_word_detected=self.wake_word_detected,

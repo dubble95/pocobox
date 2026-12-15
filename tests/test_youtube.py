@@ -81,6 +81,31 @@ class TestYouTubeRuleParser(unittest.TestCase):
                 self.assertEqual(intent.query, expected_q, f"Wrong query for {text}")
                 self.assertEqual(intent.display_query, expected_disp, f"Wrong display_query for {text}")
 
+    def test_rain_dance_marimba_routes_to_curated_youtube_with_repeat(self) -> None:
+        cases = [
+            ("레인 댄스 반복해서 틀어줘", True),
+            ("레인댄스 틀어줘", False),
+            ("유튜브에서 레인댄스 틀어줘어.", False),
+            ("튜브에서 레인 댄스 틀어줘.", False),
+            ("마림바로 연주하는 rain dance 반복해서 틀어줘", True),
+            ("레인 댄스 반복 재생", True),
+            ("레인 댄스 무한 반복", True),
+            ("레인 댄스 유튜브로 틀어줘", False),
+            ("유튜브에서 레인 댄스 반복해서 틀어줘", True),
+        ]
+        for text, expect_repeat in cases:
+            with self.subTest(text=text):
+                intent = parse_command(text)
+                self.assertEqual(intent.action, IntentAction.PLAY_YOUTUBE)
+                self.assertEqual(intent.query, "Rain Dance Alice Gomez")
+                self.assertEqual(intent.display_query, "레인 댄스 마림바")
+                self.assertEqual(intent.provider, "youtube-curated")
+                self.assertEqual(intent.repeat_one, expect_repeat)
+                ack = format_command_ack(intent)
+                self.assertIn("레인 댄스 마림바", ack)
+                if expect_repeat:
+                    self.assertIn("반복해서", ack)
+
     def test_direct_video_url_plays_without_search_command_words(self) -> None:
         cases = [
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
@@ -420,6 +445,14 @@ class TestYouTubeCatalogAndPlaybackManager(unittest.TestCase):
         self.assertNotIn("1분클래식 베토벤 운명 #shorts", titles)
         self.assertNotIn("쇼팽 에튀드 연주", titles)
 
+    def test_search_youtube_videos_prioritizes_curated_rain_dance_marimba(self) -> None:
+        for query in ("레인 댄스", "마림바 rain dance", "Rain Dance Alice Gomez"):
+            with self.subTest(query=query):
+                res = search_youtube_videos(query)
+                self.assertGreaterEqual(len(res), 1)
+                self.assertEqual(res[0]["id"], "esnBp5yxfCs")
+                self.assertEqual(res[0]["title"], "Rain Dance, by Alice Gomez - Marimba Literature Library")
+
     def test_playback_manager_queue_and_looping(self) -> None:
         mgr = YouTubePlaybackManager()
         self.assertFalse(mgr.active)
@@ -595,6 +628,25 @@ class TestDaemonYouTubeEndpointsAndState(unittest.TestCase):
         self.assertTrue(res_stop.ok)
         self.assertFalse(self.ctrl.youtube.active)
         self.assertFalse(self.ctrl.display_state()["display"]["youtube_active"])
+
+    def test_play_youtube_with_repeat_sets_repeat_one_and_emits_event(self) -> None:
+        intent = parse_command("레인 댄스 반복해서 틀어줘")
+        with mock.patch.object(self.ctrl.events, "publish") as mock_publish, \
+             mock.patch.object(self.ctrl, "route_youtube_to_dac_if_available"), \
+             mock.patch.object(self.ctrl, "_wake_display"):
+            res = self.ctrl.handle_youtube_intent(intent)
+            self.assertTrue(res.ok)
+            self.assertTrue(self.ctrl.youtube.active)
+            self.assertTrue(self.ctrl.youtube.repeat_one)
+            self.assertEqual(self.ctrl.youtube.current_video()["id"], "esnBp5yxfCs")
+            play_event = next(
+                call.args[0]
+                for call in mock_publish.call_args_list
+                if call.args[0].get("type") == "youtube_play"
+            )
+            self.assertTrue(play_event["repeat_one"])
+            self.assertEqual(play_event["videos"][0]["id"], "esnBp5yxfCs")
+        self.ctrl.youtube.stop()
 
     def test_repeat_one_control_targets_active_youtube_video(self) -> None:
         self.ctrl.youtube_lms_active = False

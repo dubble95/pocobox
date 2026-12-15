@@ -2200,10 +2200,13 @@ class VoiceController:
         generation = self._youtube_lms_generation
         self.youtube_lms_active = True
         self.youtube_lms_videos = [video]
+        repeat_one = bool(getattr(intent, "repeat_one", False))
         try:
             self.release_youtube_from_dac()
             player_id = self.lms.resolve_player_id(self.player_name)
             self.lms.youtube_play(player_id, video["id"])
+            if repeat_one:
+                self.lms.set_repeat(player_id, 1)
         except Exception as exc:
             self.youtube_lms_active = False
             return ExecutionResult(
@@ -2214,7 +2217,7 @@ class VoiceController:
                 latency_ms=round((time.monotonic() - t0) * 1000.0, 1),
             )
 
-        if _env_bool("YOUTUBE_LMS_AUTOPLAY", True):
+        if not repeat_one and _env_bool("YOUTUBE_LMS_AUTOPLAY", True):
             threading.Thread(
                 target=self._youtube_lms_autoplay_worker,
                 args=(player_id, video, generation),
@@ -2249,9 +2252,12 @@ class VoiceController:
             pass
         self.route_youtube_to_dac_if_available()
 
+        repeat_one = bool(getattr(intent, "repeat_one", False))
         videos = fetch_youtube_autoplay(video, limit=40)
         videos[0] = {**videos[0], **video}
         self.youtube.load_queue(videos, query=video.get("url", "youtube"), start_index=0)
+        if repeat_one:
+            self.youtube.set_repeat_one(True)
         self._wake_display(30.0)
         self.events.publish({
             "type": "youtube_play",
@@ -2259,6 +2265,7 @@ class VoiceController:
             "display_query": "YouTube 영상",
             "videos": videos,
             "index": 0,
+            "repeat_one": repeat_one,
             "ts": time.time(),
         })
         return ExecutionResult(
@@ -2309,7 +2316,7 @@ class VoiceController:
         except Exception as exc:
             return ExecutionResult(ok=False, action=act, message=f"유튜브 재생 제어 실패: {exc}", intent=intent.to_dict())
 
-    def _start_display_youtube_queue(self, videos: list[dict[str, Any]], query: str, disp_query: str, start_index: int = 0) -> None:
+    def _start_display_youtube_queue(self, videos: list[dict[str, Any]], query: str, disp_query: str, start_index: int = 0, repeat_one: bool = False) -> None:
         """Load a video queue for continuous on-display playback and broadcast it to the kiosk."""
         self.youtube_lms_active = False
         self._youtube_lms_generation += 1
@@ -2325,6 +2332,8 @@ class VoiceController:
         self.route_youtube_to_dac_if_available()
 
         self.youtube.load_queue(videos, query=query, start_index=start_index)
+        if repeat_one:
+            self.youtube.set_repeat_one(True)
         self._wake_display(30.0)
 
         # Broadcast to display kiosk via SSE
@@ -2334,6 +2343,7 @@ class VoiceController:
             "display_query": disp_query,
             "videos": videos,
             "index": start_index,
+            "repeat_one": bool(repeat_one),
             "ts": time.time(),
         })
 
@@ -2344,6 +2354,7 @@ class VoiceController:
 
         if act == IntentAction.PLAY_YOUTUBE:
             query = (intent.query or "kpop").strip()
+            repeat_one = bool(getattr(intent, "repeat_one", False))
             direct_video = youtube_video_from_url(query)
             playlist = youtube_playlist_from_url(query) if direct_video is None else None
             if direct_video:
@@ -2389,8 +2400,10 @@ class VoiceController:
                         intent=intent.to_dict(),
                         latency_ms=round((time.monotonic() - t0) * 1000.0, 1),
                     )
-                self._start_display_youtube_queue(videos, playlist["url"], disp_query)
+                self._start_display_youtube_queue(videos, playlist["url"], disp_query, repeat_one=repeat_one)
                 message = f"유튜브 플레이리스트 {len(videos)}곡 연속 재생을 시작합니다."
+                if repeat_one:
+                    message += " (한 곡 반복)"
                 return ExecutionResult(
                     ok=True,
                     action=act,
@@ -2401,11 +2414,13 @@ class VoiceController:
                 )
 
             videos = search_youtube_videos(query, lms_client=self.lms, player_id=self.player_name)
-            self._start_display_youtube_queue(videos, query, disp_query)
+            self._start_display_youtube_queue(videos, query, disp_query, repeat_one=repeat_one)
 
             cur = self.youtube.current_video()
             cur_title = cur.get("title", "") if cur else disp_query
             message = f"유튜브 '{cur_title}' 재생 시작 (연속 재생 {len(videos)}곡)"
+            if repeat_one:
+                message += " (한 곡 반복)"
             return ExecutionResult(
                 ok=True,
                 action=act,

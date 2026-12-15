@@ -215,6 +215,7 @@ def _intent_from_llm_payload(
         volume=payload.get("volume"),
         delta=payload.get("delta"),
         enabled=payload.get("enabled") if isinstance(payload.get("enabled"), bool) else None,
+        repeat_one=bool(payload.get("repeat_one", False)),
         confidence=float(payload.get("confidence", 0.9)),
         provider=provider,
         wake_word_detected=wake_detected,

@@ -39,6 +39,13 @@ _ACK_KO_PLAY_VERB_RE = re.compile(
     r")$",
     re.IGNORECASE,
 )
+_ACK_KO_REPEAT_MODIFIER_RE = re.compile(
+    r"(?:(?<=^)|(?<=\s))"
+    r"(?:(?:무한|계속|한\s*곡|한곡)\s*)?"
+    r"(?:반복(?:\s*(?:해서|으로|하면서|재생해\s*줘|재생해줘|재생|해\s*줘|해줘|해|시켜\s*줘|시켜|틀어\s*줘|틀어))?|무한\s*재생)"
+    r"(?=\s|$)",
+    re.IGNORECASE,
+)
 _ACK_EN_PLAY_PREFIX_RE = re.compile(
     r"^(?:please\s+)?(?:play|put\s+on|search\s+(?:and\s+play\s+)?|find\s+(?:and\s+play\s+)?|listen\s+to)\s+",
     re.IGNORECASE,
@@ -82,6 +89,8 @@ def extract_spoken_play_target(intent: VoiceIntent) -> str:
             flags=re.IGNORECASE,
         )
         cleaned = re.sub(r"\s+(?:다음\s*(?:곡|노래|트랙)?\s*(?:으로|에|에는|로)|다음에|다음으로|다음에는)$", "", cleaned, flags=re.IGNORECASE)
+        cleaned = _ACK_KO_REPEAT_MODIFIER_RE.sub(" ", cleaned)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
         cleaned = _ACK_KO_PLAY_VERB_RE.sub("", cleaned)
         cleaned = re.sub(r"\s+(?:좀|한번|한 번|바로|지금|빨리|계속)$", "", cleaned).strip(" .!?,~\"'“”")
         cleaned = re.sub(r"\s+", " ", cleaned).strip()
@@ -122,6 +131,8 @@ def format_command_ack(intent: VoiceIntent, is_dac_mode: bool = False) -> str | 
         return None
     if act == IntentAction.PLAY_SEARCH:
         target = extract_spoken_play_target(intent)
+        if intent.repeat_one:
+            return f"네, {target} 반복해서 틀어드릴게요." if target else "네, 음악 반복해서 틀어드릴게요."
         return f"네, {target} 틀어드릴게요." if target else "네, 음악 틀어드릴게요."
     if act == IntentAction.QUEUE_NEXT:
         target = extract_spoken_play_target(intent)
@@ -139,9 +150,13 @@ def format_command_ack(intent: VoiceIntent, is_dac_mode: bool = False) -> str | 
         if intent.provider == "youtube-url":
             if "/playlist?" in (intent.query or ""):
                 return "네, 유튜브 플레이리스트를 연속 재생할게요."
+            if intent.repeat_one:
+                return "네, 유튜브 링크를 반복해서 로컬에서 재생할게요."
             return "네, 유튜브 링크를 로컬에서 재생할게요."
         if intent.query in ("kpop", "girlgroup", "boygroup", "classic"):
             return f"네, {target} 연속 재생을 시작할게요."
+        if intent.repeat_one:
+            return f"네, 유튜브에서 {target} 반복해서 틀어드릴게요."
         return f"네, 유튜브에서 {target} 틀어드릴게요."
     if act == IntentAction.STOP_YOUTUBE:
         return "네, 유튜브 재생을 종료할게요."
@@ -521,9 +536,12 @@ class VoiceExecutor:
                         return recovery
                     return done(False, f"TIDAL에서 '{failed_query}' 검색 결과를 찾지 못했습니다.", res)
                 if not dry_run:
-                    if res.get("category") != "classical_work":
+                    if intent.repeat_one:
+                        self.lms.set_repeat(player_id, 1)
+                        res["repeat_one"] = True
+                    elif res.get("category") != "classical_work":
                         self._schedule_tidal_track_radio(player_id)
-                verb = "검색 확인(dry-run)" if dry_run else "재생 시작"
+                verb = "검색 확인(dry-run)" if dry_run else ("반복 재생 시작" if intent.repeat_one else "재생 시작")
                 return done(
                     True,
                     f"TIDAL [{res.get('category')}] '{res.get('title')}' {verb}",

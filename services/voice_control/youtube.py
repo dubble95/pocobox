@@ -561,6 +561,52 @@ def get_kpop_playlist(
     return [_format_item(x) for x in items]
 
 
+# Curated YouTube-only recordings that are not reliably available on TIDAL or via
+# keyword search. Matched against normalized Korean/English query aliases.
+YOUTUBE_ALIAS_VIDEOS: dict[str, dict[str, Any]] = {
+    "레인댄스": {
+        "id": "esnBp5yxfCs",
+        "title": "Rain Dance, by Alice Gomez - Marimba Literature Library",
+        "artist": "Vic Firth",
+        "category": "search",
+        "thumbnail": "https://i.ytimg.com/vi/esnBp5yxfCs/hqdefault.jpg",
+        "url": "https://www.youtube.com/watch?v=esnBp5yxfCs",
+        "search_query": "Rain Dance Alice Gomez",
+        "display_query": "레인 댄스 마림바",
+    },
+}
+_YOUTUBE_ALIAS_CONFLICTS = ("maggie", "redhot", "xgin", "xg", "intherain")
+
+
+def _normalize_youtube_alias_key(text: str) -> str:
+    return re.sub(r"[\s'\"`.,!?~()\[\]{}_+\-]+", "", (text or "").lower())
+
+
+def lookup_youtube_alias(query: str) -> dict[str, Any] | None:
+    """Return a curated YouTube video entry for known query aliases, if any."""
+    key = _normalize_youtube_alias_key(query)
+    if not key:
+        return None
+    if key in YOUTUBE_ALIAS_VIDEOS:
+        return dict(YOUTUBE_ALIAS_VIDEOS[key])
+    # Allow filler such as "마림바로 연주하는 rain dance" while avoiding unrelated titles.
+    if ("레인댄스" in key or "raindance" in key) and not any(c in key for c in _YOUTUBE_ALIAS_CONFLICTS):
+        return dict(YOUTUBE_ALIAS_VIDEOS["레인댄스"])
+    return None
+
+
+def curated_youtube_video(entry: dict[str, Any]) -> dict[str, Any]:
+    """Build a queue-ready video dict from a curated alias entry."""
+    return {
+        "id": entry["id"],
+        "title": entry["title"],
+        "artist": entry["artist"],
+        "category": entry.get("category", "search"),
+        "thumbnail": entry["thumbnail"],
+        "url": entry["url"],
+    }
+
+
 _YOUTUBE_URL_CANDIDATE_RE = re.compile(
     r"(?<![a-z0-9.-])(?:https?://)?(?:(?:www|m|music)\.)?(?:youtube\.com|youtu\.be)/[^\s<>\"\']+",
     re.IGNORECASE,
@@ -1035,6 +1081,16 @@ def search_youtube_videos(
 
     results: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
+
+    # 0. Curated YouTube-only recordings (e.g. marimba Rain Dance)
+    curated_entry = lookup_youtube_alias(q_clean)
+    if curated_entry:
+        curated_video = curated_youtube_video(curated_entry)
+        results.append(curated_video)
+        seen_ids.add(curated_video["id"])
+        q_clean = str(curated_entry.get("search_query") or q_clean).strip()
+        if len(results) >= limit:
+            return results
 
     # 1. Check curated catalog matching artist or title
     q_norm = q_clean.replace(" ", "").lower()

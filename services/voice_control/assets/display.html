@@ -1708,7 +1708,7 @@
 
     if (ev.type === "youtube_play") {
       if (ev.videos && ev.videos.length > 0) {
-        startYouTubePlayback(ev.videos, ev.index || 0, ev.query || "kpop");
+        startYouTubePlayback(ev.videos, ev.index || 0, ev.query || "kpop", ev.volume, ev.repeat_one);
       }
       return;
     }

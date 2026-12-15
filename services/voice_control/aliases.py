@@ -75,8 +75,11 @@ ASR_NORMALIZATIONS: tuple[tuple[str, str], ...] = (
     # SenseVoice-Small Korean spacing / phonetic suffix quirks
     ("틀 어 줘", "틀어줘"),
     ("틀어 줘", "틀어줘"),
+    ("틀어줘어", "틀어줘"),
+    ("틀어줘여", "틀어줘"),
     ("틀 어", "틀어"),
     ("틀러줘", "틀어줘"),
+    ("마린바", "마림바"),
     ("틀러죠", "틀어줘"),
     ("타 줘", "틀어줘"),
     ("타줘", "틀어줘"),

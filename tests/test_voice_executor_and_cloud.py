@@ -670,6 +670,25 @@ class TestVoiceExecutorAndCloud(unittest.TestCase):
         self.assertTrue(dry_run.ok)
         self.assertEqual(lms.repeat, 0)
 
+    def test_repeat_modifier_on_play_command_enables_repeat(self) -> None:
+        lms = FakeLMSClient()
+        executor = VoiceExecutor(lms)
+
+        for text in ("현재곡을 무한반복해줘", "이 노래 반복해줘", "지금 곡 반복"):
+            with self.subTest(text=text):
+                intent = parse_command(text)
+                self.assertEqual(intent.action, IntentAction.REPEAT_ONE)
+                self.assertTrue(intent.enabled)
+
+        intent = parse_command("아이유 밤편지 반복해서 틀어줘")
+        self.assertEqual(intent.action, IntentAction.PLAY_SEARCH)
+        self.assertTrue(intent.repeat_one)
+        self.assertEqual(format_command_ack(intent), "네, 아이유 밤편지 반복해서 틀어드릴게요.")
+        res = executor.execute(intent)
+        self.assertTrue(res.ok)
+        self.assertEqual(lms.repeat, 1)
+        self.assertTrue(res.details.get("repeat_one"))
+
     def test_dac_mode_volume_controls_disabled_and_explains(self) -> None:
         lms = FakeLMSClient()
         executor = VoiceExecutor(lms, is_dac_mode_fn=lambda: True)

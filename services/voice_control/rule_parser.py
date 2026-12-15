@@ -39,7 +39,7 @@ from .english_quiz import parse_quiz_options
 from .intent_schema import IntentAction, VoiceIntent
 from .semantic_intent import parse_semantic_command
 from .weather import parse_weather_query
-from .youtube import extract_youtube_url
+from .youtube import extract_youtube_url, lookup_youtube_alias
 
 _VERSION_QUERY_RE = re.compile(
     r"(?:"
@@ -140,12 +140,20 @@ _EN_QUEUE_SUFFIX_RE = re.compile(
     re.IGNORECASE,
 )
 
+_REPEAT_TARGET_RE = (
+    r"(?:(?:한\s*곡|한곡)(?:만)?"
+    r"|(?:현재|지금)\s*(?:곡|노래|트랙|음악)"
+    r"|(?:이|그|요|저)\s*(?:곡|노래|트랙|음악)"
+    r"|현재곡|지금곡)"
+)
+_REPEAT_VERB_RE = r"(?:(?:무한\s*|계속\s*)?반복(?:\s*(?:재생|해서|으로))?|무한\s*재생)"
+_REPEAT_SUFFIX_RE = r"(?:\s*(?:해\s*줘|해줘|해\s*주세요|시작해\s*줘|시작해|켜\s*줘|켜줘|켜|틀어\s*줘|틀어|돌려\s*줘|돌려))?"
 _REPEAT_ONE_ON_RE = re.compile(
     r"(?:"
-    r"(?:(?:한\s*곡(?:만)?|현재\s*(?:곡|노래|트랙)|지금\s*(?:곡|노래|트랙)|이\s*(?:곡|노래|트랙))\s*)?"
-    r"(?:(?:무한\s*)?반복(?:\s*재생)?|무한\s*재생)"
-    r"(?:\s*(?:해\s*줘|해줘|해\s*주세요|시작해\s*줘|시작해|켜\s*줘|켜줘|켜))?"
-    r"|repeat(?:\s+one|\s+this\s+(?:song|track))?"
+    + r"(?:" + _REPEAT_TARGET_RE + r"\s*(?:을|를|은|는|이|가|도)?\s*)?"
+    + r"(?:" + _REPEAT_VERB_RE + r")"
+    + _REPEAT_SUFFIX_RE
+    + r"|repeat(?:\s+one|\s+this\s+(?:song|track))?"
     r"|loop\s+this\s+(?:song|track)"
     r"|(?:turn\s+on|enable)\s+(?:single[-\s]*track\s+)?repeat(?:\s+one)?"
     r")",
@@ -153,14 +161,74 @@ _REPEAT_ONE_ON_RE = re.compile(
 )
 _REPEAT_ONE_OFF_RE = re.compile(
     r"(?:"
-    r"(?:(?:한\s*곡(?:만)?|현재\s*(?:곡|노래|트랙)|지금\s*(?:곡|노래|트랙)|이\s*(?:곡|노래|트랙))\s*)?"
-    r"(?:(?:무한\s*)?반복(?:\s*재생)?|무한\s*재생)"
-    r"\s*(?:해제|꺼\s*줘|꺼줘|꺼|끄\s*줘|끄줘|끄기|그만|중지)"
+    + r"(?:" + _REPEAT_TARGET_RE + r"\s*(?:을|를|은|는|이|가|도)?\s*)?"
+    + r"(?:" + _REPEAT_VERB_RE + r")"
+    + r"\s*(?:해제|꺼\s*줘|꺼줘|꺼|끄\s*줘|끄줘|끄기|그만|중지)"
     r"|(?:turn\s+off|disable|stop)\s+(?:single[-\s]*track\s+)?repeat(?:\s+one)?"
     r"|repeat\s+off"
     r")",
     re.IGNORECASE,
 )
+
+# Repeat modifier embedded in a playback request ("레인 댄스 반복해서 틀어줘", "레인 댄스 무한 반복")
+_KO_REPEAT_MODIFIER_RE = re.compile(
+    r"(?:(?<=^)|(?<=\s))"
+    r"(?:(?:무한|계속|한\s*곡|한곡)\s*)?"
+    r"(?:반복(?:\s*(?:해서|으로|하면서|재생해\s*줘|재생해줘|재생|해\s*줘|해줘|해|시켜\s*줘|시켜|틀어\s*줘|틀어))?|무한\s*재생)"
+    r"(?=\s|$)",
+    re.IGNORECASE,
+)
+_EN_REPEAT_SUFFIX_RE = re.compile(r"\s+(?:on\s+repeat|repeat|loop(?:\s+it)?)$", re.IGNORECASE)
+_CURRENT_TRACK_REF_RE = re.compile(
+    r"^(?:(?:현재|지금|이|그|요|저)\s*)?(?:곡|노래|트랙|음악)(?:을|를|은|는|이|가|도)?$"
+    r"|^(?:현재곡|지금곡|한\s*곡|한곡)(?:만)?(?:을|를|은|는|이|가|도)?$",
+    re.IGNORECASE,
+)
+
+
+def _strip_repeat_modifier(text: str) -> tuple[str, bool]:
+    found = False
+
+    def _mark(_m: re.Match[str]) -> str:
+        nonlocal found
+        found = True
+        return " "
+
+    cleaned = _KO_REPEAT_MODIFIER_RE.sub(_mark, text)
+    if _EN_REPEAT_SUFFIX_RE.search(cleaned):
+        cleaned = _EN_REPEAT_SUFFIX_RE.sub("", cleaned)
+        found = True
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .!?,~")
+    return cleaned, found
+
+
+def _is_current_track_reference(text: str) -> bool:
+    return bool(_CURRENT_TRACK_REF_RE.fullmatch(text.strip(" .!?,~")))
+
+
+def _youtube_alias_intent(
+    raw_text: str,
+    query: str,
+    wake_detected: bool,
+    lang: str,
+    *,
+    repeat_requested: bool = False,
+    queue_next: bool = False,
+) -> VoiceIntent | None:
+    entry = lookup_youtube_alias(query)
+    if entry is None:
+        return None
+    return VoiceIntent(
+        action=IntentAction.QUEUE_NEXT if queue_next else IntentAction.PLAY_YOUTUBE,
+        raw_text=raw_text,
+        query=str(entry.get("search_query") or query),
+        display_query=str(entry.get("display_query") or query),
+        repeat_one=repeat_requested,
+        confidence=0.98,
+        wake_word_detected=wake_detected,
+        language=lang,
+        provider="youtube-curated",
+    )
 
 
 def _detect_language(text: str) -> str:
@@ -181,11 +249,15 @@ def parse_command(raw_text: str, context: Any | None = None) -> VoiceIntent:
     direct_youtube_url = extract_youtube_url(raw_text)
     if direct_youtube_url:
         _, wake_detected = strip_wake_prefix(raw_text)
+        _, url_repeat = _strip_repeat_modifier(
+            normalize_asr_text(raw_text.replace(direct_youtube_url, " "))
+        )
         return VoiceIntent(
             action=IntentAction.PLAY_YOUTUBE,
             raw_text=raw_text,
             query=direct_youtube_url,
             display_query="YouTube 링크",
+            repeat_one=url_repeat,
             confidence=0.99,
             provider="youtube-url",
             wake_word_detected=wake_detected,
@@ -275,6 +347,27 @@ def parse_command(raw_text: str, context: Any | None = None) -> VoiceIntent:
             wake_word_detected=wake_detected,
             language=lang,
         )
+
+    # 0.6 Repeat modifier embedded in a playback request ("레인 댄스 반복해서 틀어줘")
+    repeat_requested = False
+    stripped_text, has_repeat_modifier = _strip_repeat_modifier(text)
+    if has_repeat_modifier:
+        if not stripped_text or _is_current_track_reference(stripped_text):
+            return VoiceIntent(
+                action=IntentAction.REPEAT_ONE,
+                raw_text=raw_text,
+                enabled=True,
+                confidence=0.99,
+                wake_word_detected=wake_detected,
+                language=lang,
+            )
+        repeat_requested = True
+        text = stripped_text
+        low = text.lower()
+        lang = _detect_language(text)
+        if not re.search(r"(?:틀어|틀어줘|틀줘|재생|들려|켜|플레이|play|listen)", low):
+            text = f"{text} 틀어줘" if re.search(r"[가-힣]", text) else f"play {text}"
+            low = text.lower()
 
     # 1. NOW PLAYING queries
     if re.search(
@@ -559,7 +652,7 @@ def parse_command(raw_text: str, context: Any | None = None) -> VoiceIntent:
 
     has_ko_play_intent = bool(_KO_PLAY_SUFFIX_RE.search(text)) or is_ko_queue_suffix
     has_en_play_intent = bool(_EN_PLAY_PREFIX_RE.search(text)) or is_en_queue_prefix or is_en_queue_suffix
-    is_yt_explicit = bool(re.search(r"(유튜브|유투브|youtube)", low))
+    is_yt_explicit = bool(re.search(r"(유튜브|유투브|(?<!유)튜브|youtube)", low))
     is_mv_explicit = bool(re.search(r"(뮤직\s*비디오|뮤비|\bmv\b|music\s+video)", low))
 
     if is_yt_explicit or is_mv_explicit:
@@ -584,7 +677,8 @@ def parse_command(raw_text: str, context: Any | None = None) -> VoiceIntent:
                 extracted = _KO_QUEUE_SUFFIX_RE.sub("", extracted)
             if has_ko_play_intent:
                 extracted = _KO_PLAY_SUFFIX_RE.sub("", extracted)
-            extracted = re.sub(r"^(?:유튜브|유투브|youtube)(?:에서|로|의)?\s*", "", extracted, flags=re.IGNORECASE).strip()
+            extracted = re.sub(r"^(?:유튜브|유투브|(?<!유)튜브|youtube)(?:에서|로|의)?\s*", "", extracted, flags=re.IGNORECASE).strip()
+            extracted = re.sub(r"\s*(?:유튜브|유투브|(?<!유)튜브|youtube)\s*(?:에서|로|의)?", " ", extracted, flags=re.IGNORECASE).strip()
             extracted = re.sub(r"(?:사운드는|소리는|사운드|소리)?\s*(?:dac|덱|외장|스피커)\s*(?:으로|로|쪽으로)?\s*(?:출력해줘|틀어줘|재생해줘|해줘)?", "", extracted, flags=re.IGNORECASE).strip()
             extracted = re.sub(r"(?:dac|덱|외장|스피커)\s*(?:으로|로|쪽으로)?", "", extracted, flags=re.IGNORECASE).strip()
             extracted = re.sub(r"\s*(?:쪽으로|으로|로)$", "", extracted).strip()
@@ -593,8 +687,12 @@ def parse_command(raw_text: str, context: Any | None = None) -> VoiceIntent:
             extracted = re.sub(r"^(?:노래|음악)\s+", "", extracted).strip()
             extracted = re.sub(r"([가-힣a-zA-Z0-9]+)의\s+", r"\1 ", extracted).strip()
 
+            yt_alias = lookup_youtube_alias(extracted) if extracted else None
             q_low = extracted.lower()
-            if not extracted or q_low in ("kpop", "케이팝", "음악", "노래", "인기곡", "추천", "영상", "all"):
+            if yt_alias is not None:
+                yt_query = str(yt_alias.get("search_query") or extracted)
+                disp_query = str(yt_alias.get("display_query") or extracted)
+            elif not extracted or q_low in ("kpop", "케이팝", "음악", "노래", "인기곡", "추천", "영상", "all"):
                 yt_query = "kpop"
                 disp_query = "K-POP 뮤직비디오"
             elif q_low in ("걸그룹", "여돌", "girlgroup", "girls"):
@@ -615,10 +713,11 @@ def parse_command(raw_text: str, context: Any | None = None) -> VoiceIntent:
                 raw_text=raw_text,
                 query=yt_query,
                 display_query=disp_query,
+                repeat_one=repeat_requested,
                 confidence=0.98,
                 wake_word_detected=wake_detected,
                 language=lang,
-                provider="youtube" if is_queue_next else "rule",
+                provider="youtube-curated" if yt_alias is not None else ("youtube" if is_queue_next else "rule"),
             )
 
     # 9. PLAY SEARCH or QUEUE NEXT (Korean or English music search/queue command)
@@ -644,6 +743,7 @@ def parse_command(raw_text: str, context: Any | None = None) -> VoiceIntent:
                 fallback_queries=fallbacks,
                 display_query=f"{work_cand} 중 {part_cand}",
                 search_type="track",
+                repeat_one=repeat_requested,
                 confidence=0.96,
                 wake_word_detected=wake_detected or is_correction,
                 language=lang,
@@ -657,6 +757,19 @@ def parse_command(raw_text: str, context: Any | None = None) -> VoiceIntent:
             has_recent_playback = True
 
     is_music_context = wake_detected or is_correction or has_recent_playback
+
+    # 9.2a Curated YouTube-only recordings mentioned directly when awake
+    if is_music_context and not (has_ko_play_intent or has_en_play_intent or is_queue_next):
+        yt_direct = _youtube_alias_intent(
+            raw_text,
+            text,
+            wake_detected or is_correction,
+            lang,
+            repeat_requested=repeat_requested,
+            queue_next=is_queue_next,
+        )
+        if yt_direct is not None:
+            return yt_direct
 
     # 9.2 Direct track / artist / classical work mention when awake or correcting
     if (
@@ -694,6 +807,7 @@ def parse_command(raw_text: str, context: Any | None = None) -> VoiceIntent:
             fallback_queries=fallbacks,
             display_query=disp_q,
             search_type=search_type,
+            repeat_one=repeat_requested,
             confidence=0.95 if resolved_to_tidal else 0.88,
             wake_word_detected=wake_detected or is_correction,
             language=lang,
@@ -757,6 +871,18 @@ def parse_command(raw_text: str, context: Any | None = None) -> VoiceIntent:
                 language=lang,
             )
 
+        # Curated YouTube-only recordings (e.g. marimba Rain Dance) bypass TIDAL
+        yt_alias = _youtube_alias_intent(
+            raw_text,
+            extracted,
+            wake_detected or is_correction,
+            lang,
+            repeat_requested=repeat_requested,
+            queue_next=is_queue_next,
+        )
+        if yt_alias is not None:
+            return yt_alias
+
         # Refine search_type heuristically when user didn't specify album/playlist
         if search_type == "any":
             if not is_classical_work(extracted) and (
@@ -805,6 +931,7 @@ def parse_command(raw_text: str, context: Any | None = None) -> VoiceIntent:
                     fallback_queries=fallbacks,
                     display_query=candidate_combined,
                     search_type="track",
+                    repeat_one=repeat_requested,
                     confidence=0.96 if resolved_to_tidal else 0.88,
                     wake_word_detected=wake_detected or is_correction,
                     language=lang,
@@ -832,6 +959,7 @@ def parse_command(raw_text: str, context: Any | None = None) -> VoiceIntent:
             fallback_queries=fallbacks,
             display_query=disp_q,
             search_type=search_type,
+            repeat_one=repeat_requested,
             confidence=0.94 if resolved_to_tidal else 0.85,
             wake_word_detected=wake_detected or is_correction,
             language=lang,
