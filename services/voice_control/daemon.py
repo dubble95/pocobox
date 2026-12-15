@@ -104,6 +104,19 @@ _INPUT_EVENT_FMT = "qqHHi"
 _INPUT_EVENT_SIZE = struct.calcsize(_INPUT_EVENT_FMT)
 SQUEEZELITE_ENV = Path("/etc/pocobox/squeezelite.env")
 AUDIO_STATE_FILE = Path("/etc/pocobox/audio-state.json")
+# Safety watchdog for auto-ducking: restores music volume if a ducked operation
+# hangs. Long enough for slow local SLM / cloud fallback / TIDAL search, and
+# refreshed before TTS playback so long spoken answers are not cut by full volume.
+DUCK_WATCHDOG_TIMEOUT_SEC = 20.0
+DUCK_TTS_WATCHDOG_BASE_SEC = 6.0
+DUCK_TTS_WATCHDOG_PER_CHAR_SEC = 0.25
+
+
+def _speech_watchdog_timeout(text: str) -> float:
+    return max(
+        DUCK_WATCHDOG_TIMEOUT_SEC,
+        DUCK_TTS_WATCHDOG_BASE_SEC + len(text or "") * DUCK_TTS_WATCHDOG_PER_CHAR_SEC,
+    )
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -335,6 +348,7 @@ class VoiceController:
         self._duck_lock = threading.RLock()
         self._duck_saved: tuple[str, int] | None = None
         self._duck_watchdog: threading.Timer | None = None
+        self._duck_watchdog_timeout: float = DUCK_WATCHDOG_TIMEOUT_SEC
         self._manual_busy = False
         self._tts_speaking = False
         self._display_wake_until = 0.0
@@ -445,18 +459,27 @@ class VoiceController:
     def is_dac_mode(self) -> bool:
         return is_dac_mode(AUDIO_STATE_FILE)
 
-    def _start_duck_watchdog(self, timeout_sec: float = 10.0) -> None:
+    def _start_duck_watchdog(self, timeout_sec: float = DUCK_WATCHDOG_TIMEOUT_SEC) -> None:
         """Start a safety watchdog timer to ensure ducked volume is ALWAYS restored even on unhandled errors."""
+        timeout_sec = max(1.0, float(timeout_sec))
         with self._duck_lock:
             if self._duck_watchdog is not None:
                 try:
                     self._duck_watchdog.cancel()
                 except Exception:
                     pass
+            self._duck_watchdog_timeout = timeout_sec
             timer = threading.Timer(timeout_sec, self._on_duck_watchdog_timeout)
             timer.daemon = True
             self._duck_watchdog = timer
             timer.start()
+
+    def _refresh_duck_watchdog(self, timeout_sec: float) -> None:
+        """Extend the duck watchdog while a ducked operation is legitimately still running."""
+        with self._duck_lock:
+            if self._duck_saved is None:
+                return
+            self._start_duck_watchdog(timeout_sec=timeout_sec)
 
     def _cancel_duck_watchdog(self) -> None:
         """Cancel the duck safety watchdog timer."""
@@ -470,7 +493,11 @@ class VoiceController:
 
     def _on_duck_watchdog_timeout(self) -> None:
         """Safety watchdog handler: auto-unduck if listening/processing took too long or failed to restore."""
-        log.warning("Auto-duck safety watchdog triggered (10s timeout); ensuring volume restored to pre-duck/100%%")
+        timeout_sec = self._duck_watchdog_timeout
+        log.warning(
+            "Auto-duck safety watchdog triggered (%.0fs timeout); ensuring volume restored to pre-duck/100%%",
+            timeout_sec,
+        )
         self._restore_duck(skip_restore=False)
 
     def _begin_duck(self) -> bool:
@@ -483,7 +510,7 @@ class VoiceController:
             return False
         with self._duck_lock:
             if self._duck_saved is not None:
-                self._start_duck_watchdog(timeout_sec=10.0)
+                self._start_duck_watchdog(timeout_sec=DUCK_WATCHDOG_TIMEOUT_SEC)
                 return True
             try:
                 pid = self.lms.resolve_player_id(self.player_name)
@@ -499,7 +526,7 @@ class VoiceController:
                 self._duck_saved = (pid, cur_vol)
                 self.lms.set_volume(pid, self.duck_volume)
                 log.info("Auto-ducked LMS volume %d%% -> %d%%", cur_vol, self.duck_volume)
-                self._start_duck_watchdog(timeout_sec=10.0)
+                self._start_duck_watchdog(timeout_sec=DUCK_WATCHDOG_TIMEOUT_SEC)
                 return True
             except Exception as exc:
                 log.debug("Auto-duck skipped: %s", exc)
@@ -602,6 +629,7 @@ class VoiceController:
         did_duck = False if already_ducked else self._begin_duck()
         self._tts_speaking = True
         try:
+            self._refresh_duck_watchdog(_speech_watchdog_timeout(text))
             return bool(
                 speak_text(
                     text,
@@ -678,6 +706,7 @@ class VoiceController:
             })
             log.info("CMD ACK (%s): %s", intent.action.value, ack_text)
 
+        self._refresh_duck_watchdog(DUCK_WATCHDOG_TIMEOUT_SEC)
         res = self.executor.execute(intent, dry_run=dry_run)
         ack_spoken = self._speak_answer(ack_text) if should_ack else False
         if ack_text:

@@ -238,6 +238,43 @@ class TestVoiceDSPAndDucking(unittest.TestCase):
         self.assertEqual(fake_lms.volume, 90)
         self.assertIsNone(ctrl._duck_saved)
 
+    def test_duck_watchdog_refreshed_for_long_tts_answer(self) -> None:
+        """Watchdog must be extended to cover TTS duration so music does not blast mid-answer."""
+        with mock.patch.dict(os.environ, {"CONTINUOUS_LISTEN": "0", "VOICE_DUCK_ENABLED": "1", "VOICE_DUCK_VOLUME": "18", "ENABLE_CHIME": "0"}):
+            ctrl = VoiceController()
+        fake_lms = _FakeLMS(mode="play", volume=90)
+        ctrl.lms = fake_lms  # type: ignore[assignment]
+        ctrl.enable_tts = True
+        ctrl._duck_saved = ("02:70:6f:63:6f:01", 90)
+        ctrl._start_duck_watchdog(5.0)
+        long_text = "가" * 120
+        seen: dict[str, float | None] = {}
+
+        def _fake_speak(*args, **kwargs):
+            seen["interval"] = ctrl._duck_watchdog.interval if ctrl._duck_watchdog else None
+            return True
+
+        try:
+            with mock.patch("voice_control.daemon.speak_text", side_effect=_fake_speak):
+                self.assertTrue(ctrl._speak_answer(long_text))
+        finally:
+            ctrl._cancel_duck_watchdog()
+            ctrl._duck_saved = None
+        self.assertIsNotNone(seen.get("interval"))
+        self.assertGreaterEqual(float(seen["interval"] or 0.0), 6.0 + len(long_text) * 0.25)
+
+    def test_duck_watchdog_default_timeout_covers_slow_command_execution(self) -> None:
+        with mock.patch.dict(os.environ, {"CONTINUOUS_LISTEN": "0", "VOICE_DUCK_ENABLED": "1", "VOICE_DUCK_VOLUME": "18", "ENABLE_CHIME": "0"}):
+            ctrl = VoiceController()
+        fake_lms = _FakeLMS(mode="play", volume=90)
+        ctrl.lms = fake_lms  # type: ignore[assignment]
+        try:
+            self.assertTrue(ctrl._begin_duck())
+            self.assertIsNotNone(ctrl._duck_watchdog)
+            self.assertGreaterEqual(float(ctrl._duck_watchdog.interval), 20.0)
+        finally:
+            ctrl._restore_duck()
+
     def test_dac_mode_stuck_duck_volume_safety_recovery(self) -> None:
         """If DAC volume was stuck at duck volume with no saved state, restore_duck safely recovers to 100%."""
         with mock.patch.dict(os.environ, {"CONTINUOUS_LISTEN": "0", "VOICE_DUCK_ENABLED": "1", "ENABLE_CHIME": "0"}):
