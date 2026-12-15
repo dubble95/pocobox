@@ -7,7 +7,6 @@
 
 ## 2026-12-14 후속 실험
 
-- TODO-2026-12-14 (V24): Silero VAD v6.3과 TEN VAD 1.0.6.10(ONNX)를 현행 dynamic `wake_cmd_floor` VAD 대비 실기기 paired A/B로 평가. ① 동일 실기기 music/noise/command 조건에서 최소 50회씩 paired 측정, ② 명령 완료 p50 ≥10% 단축 또는 거짓 종료율 ≥20% 감소가 사전 채택 임계치, ③ 거짓 트리거율 증가 없음·STT 정확도 회귀 없음·메모리/CPU 증가 ≤10%. FireRedVAD(sherpa master PR #4467)는 별도 VAD 실험로 분리하고, sherpa 2.0.5+ 안정 릴리스 출시 전까지는 현행 dynamic VAD 유지. — 2026-12-14 실기기 SSH 접속 복구(ping 3/3, SSH_OK, :8765/health ok:true) 후 TEN VAD 1.0.6.10 pip 설치·aarch64 ONNX 소스 빌드 완료. 50회×3조건(명령/음악/소음) paired 평가 완료: **Silero VAD v6.3 감지 실패(확률 최대 ~0.08, 임계값 0.5 미달, 0/50 모든 조건)**. **TEN VAD는 동적 VAD와 동등 성능(명령 p50 1.920s vs 1.920s, 음악 1.920s vs 1.900s, 개선 없음)**. 채택 임계치(명령 완료 p50 ≥10% 단축 또는 거짓 종료 ≥20% 감소)를 만족하는 대안 없음. **현행 dynamic VAD 유지 결정**. 소음 조건에서 동적·TEN 모두 false_trig 50/50(노이즈 RMS가 40.0 임계값 초과)는 기존 동작과 일치. TEN VAD 라이브러리·모델은 /tmp/tenvad_models, /tmp/ten-vad에 보관(재평가 시 재사용). sherpa-onnx 2.0.4·SenseVoice 2024-07-17 INT8·lang=ko·cpuset=4-7 변경 없음.
 
 ## 2026-12-08 후속 실험
 
