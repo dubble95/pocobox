@@ -2860,6 +2860,9 @@ class RepeatedYouTubeIssueLog:
             return suppressed
 
 
+MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB cap for POST bodies (audio uploads included)
+
+
 class VoiceHTTPServer(ThreadingHTTPServer):
     @staticmethod
     def should_log_request(args: tuple[Any, ...]) -> bool:
@@ -2906,6 +2909,17 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("Connection", "close")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            if content_type.startswith("text/html"):
+                self.send_header("X-Frame-Options", "SAMEORIGIN")
+                self.send_header(
+                    "Content-Security-Policy",
+                    "default-src 'self'; img-src 'self' data: blob: http: https:; "
+                    "media-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
+                    "script-src 'self' 'unsafe-inline'; connect-src 'self'; "
+                    "object-src 'none'; base-uri 'none'; frame-ancestors 'self'",
+                )
             self.end_headers()
             if not head_only:
                 self.wfile.write(data)
@@ -3254,7 +3268,17 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
             self._send_json(404, {"ok": False, "error": "Not found"})
 
         def do_POST(self) -> None:  # noqa: N802
-            length = int(self.headers.get("Content-Length", "0") or 0)
+            try:
+                length = int(self.headers.get("Content-Length", "0") or "0")
+            except (TypeError, ValueError):
+                self._send_json(400, {"ok": False, "error": "Invalid Content-Length"})
+                return
+            if length < 0:
+                self._send_json(400, {"ok": False, "error": "Invalid Content-Length"})
+                return
+            if length > MAX_REQUEST_BODY_BYTES:
+                self._send_json(413, {"ok": False, "error": "Request body too large"})
+                return
             body = self.rfile.read(length) if length > 0 else b""
             path = self.path.split("?", 1)[0]
             query = self.path.partition("?")[2]

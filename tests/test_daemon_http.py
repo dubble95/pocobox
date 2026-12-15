@@ -14,7 +14,12 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "services"))
 sys.path.insert(0, str(REPO_ROOT / "services" / "lms_client"))
 
-from voice_control.daemon import RepeatedYouTubeIssueLog, VoiceHTTPServer, make_handler  # noqa: E402
+from voice_control.daemon import (  # noqa: E402
+    MAX_REQUEST_BODY_BYTES,
+    RepeatedYouTubeIssueLog,
+    VoiceHTTPServer,
+    make_handler,
+)
 
 
 class _UnusedHandler:
@@ -152,6 +157,68 @@ class TestYouTubeProgressEndpoint(unittest.TestCase):
         ]
         self.assertEqual(len(progress_logs), 1)
         self.assertEqual(sent, [(200, {"ok": True})] * 200)
+
+
+class TestRequestBodyLimits(unittest.TestCase):
+    def _handler(self):
+        handler_cls = make_handler(MagicMock())
+        handler = handler_cls.__new__(handler_cls)
+        sent = []
+        handler._send_json = lambda code, payload: sent.append((code, payload))
+        handler.rfile = io.BytesIO(b"")
+        return handler, sent
+
+    def test_oversized_body_is_rejected_with_413(self):
+        handler, sent = self._handler()
+        handler.path = "/voice/text"
+        handler.headers = {"Content-Length": str(MAX_REQUEST_BODY_BYTES + 1)}
+        handler.do_POST()
+        self.assertEqual(sent[0][0], 413)
+        self.assertFalse(sent[0][1]["ok"])
+
+    def test_invalid_content_length_is_rejected_with_400(self):
+        handler, sent = self._handler()
+        handler.path = "/voice/text"
+        handler.headers = {"Content-Length": "not-a-number"}
+        handler.do_POST()
+        self.assertEqual(sent[0][0], 400)
+
+    def test_negative_content_length_is_rejected_with_400(self):
+        handler, sent = self._handler()
+        handler.path = "/voice/text"
+        handler.headers = {"Content-Length": "-5"}
+        handler.do_POST()
+        self.assertEqual(sent[0][0], 400)
+
+
+class TestSecurityHeaders(unittest.TestCase):
+    def test_html_response_includes_security_headers(self):
+        handler_cls = make_handler(MagicMock())
+        handler = handler_cls.__new__(handler_cls)
+        headers = []
+        handler.send_response = lambda code: None
+        handler.send_header = lambda key, value: headers.append((key, value))
+        handler.end_headers = lambda: None
+        handler.wfile = io.BytesIO()
+        handler._send_bytes(200, b"<!doctype html>", "text/html; charset=utf-8")
+        hdrs = dict(headers)
+        self.assertEqual(hdrs["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(hdrs["Referrer-Policy"], "no-referrer")
+        self.assertEqual(hdrs["X-Frame-Options"], "SAMEORIGIN")
+        self.assertIn("Content-Security-Policy", hdrs)
+
+    def test_non_html_response_keeps_nosniff_without_csp(self):
+        handler_cls = make_handler(MagicMock())
+        handler = handler_cls.__new__(handler_cls)
+        headers = []
+        handler.send_response = lambda code: None
+        handler.send_header = lambda key, value: headers.append((key, value))
+        handler.end_headers = lambda: None
+        handler.wfile = io.BytesIO()
+        handler._send_bytes(200, b"{}", "application/json; charset=utf-8")
+        hdrs = dict(headers)
+        self.assertEqual(hdrs["X-Content-Type-Options"], "nosniff")
+        self.assertNotIn("Content-Security-Policy", hdrs)
 
 
 if __name__ == "__main__":

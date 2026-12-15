@@ -380,12 +380,16 @@ DASHBOARD_HTML = r"""<!doctype html>
   let cfgLoaded = false;
   let lastArtKey = "";
 
+  function esc(s) {
+    return String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  }
+
   function addLog(tag, text, cls="b-muted") {
     const el = document.getElementById("logs");
     const ts = new Date().toTimeString().slice(0,8);
     const div = document.createElement("div");
     div.className = "log-item";
-    div.innerHTML = `<span style="color:#64748b">${ts}</span> <span class="badge ${cls}">${tag}</span> ${text}`;
+    div.innerHTML = `<span style="color:#64748b">${ts}</span> <span class="badge ${esc(cls)}">${esc(tag)}</span> ${esc(text)}`;
     el.prepend(div);
     while (el.children.length > 60) el.removeChild(el.lastChild);
   }
@@ -663,7 +667,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       const j = await r.json();
       const el = document.getElementById("wakeDiagResult");
       if (!j.ok) {
-        el.innerHTML = `<div style="color:var(--rec)">진단 실패: ${j.error || j.message || "알 수 없음"}</div>`;
+        el.innerHTML = `<div style="color:var(--rec)">진단 실패: ${esc(j.error || j.message || "알 수 없음")}</div>`;
         addLog("WAKE_DIAG", `진단 실패: ${j.error || j.message}`, "b-rec");
         return;
       }
@@ -673,15 +677,15 @@ DASHBOARD_HTML = r"""<!doctype html>
       lines.push(`<div>음악 재생: ${j.music_playing ? "예" : "아니오"}, 배경 RMS: ${j.ambient_rms}, 최대 RMS: ${j.max_rms}, 최대 SNR: ${j.max_snr}</div>`);
       lines.push(`<div>에너지 게이트 차단: ${j.gate_blocks}회, 신뢰도 차단: ${j.conf_rejections}회</div>`);
       if (j.would_trigger) {
-        lines.push(`<div style="color:var(--ok)">호출어 '${j.would_trigger}'가 ${j.trigger_chunk}번째 청크에서 감지되었습니다.</div>`);
+        lines.push(`<div style="color:var(--ok)">호출어 '${esc(j.would_trigger)}'가 ${esc(j.trigger_chunk)}번째 청크에서 감지되었습니다.</div>`);
       } else {
         lines.push(`<div style="color:var(--rec)">호출어가 감지되지 않았습니다.</div>`);
       }
-      lines.push(`<div style="margin-top:4px; font-size:11.5px">${j.diagnosis}</div>`);
+      lines.push(`<div style="margin-top:4px; font-size:11.5px">${esc(j.diagnosis)}</div>`);
       el.innerHTML = lines.join("");
       addLog("WAKE_DIAG", `진단 완료: ${j.diagnosis}`, j.would_trigger ? "b-ok" : "b-muted");
     } catch (e) {
-      document.getElementById("wakeDiagResult").innerHTML = `<div style="color:var(--rec)">네트워크 오류: ${e}</div>`;
+      document.getElementById("wakeDiagResult").innerHTML = `<div style="color:var(--rec)">네트워크 오류: ${esc(e)}</div>`;
       addLog("WAKE_DIAG", `네트워크 오류: ${e}`, "b-rec");
     } finally {
       btn.textContent = origText;
@@ -777,7 +781,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       const phraseRows = Object.entries(byPhrase).map(([phrase, st]) => {
         const pct = st.precision !== null && st.precision !== undefined ? (st.precision * 100).toFixed(0) + "%" : "-";
         return `<div style="display:flex; justify-content:space-between; padding:2px 0; border-bottom:1px solid rgba(255,255,255,0.04); font-size:11.5px">
-          <span style="color:var(--muted); white-space:nowrap">${phrase}</span>
+          <span style="color:var(--muted); white-space:nowrap">${esc(phrase)}</span>
           <span style="font-variant-numeric:tabular-nums">정탐 ${st.tp} / 오탐 ${st.fp} = <strong>${pct}</strong></span>
         </div>`;
       }).join("");
@@ -813,8 +817,8 @@ DASHBOARD_HTML = r"""<!doctype html>
         const st = e.search_type || "any";
         const ts = e.ts ? new Date(e.ts * 1000).toTimeString().slice(0, 8) : "";
         return `<div style="display:flex; justify-content:space-between; padding:2px 0; border-bottom:1px solid rgba(255,255,255,0.04); font-size:11.5px">
-          <span style="color:var(--muted); white-space:nowrap">${ts} [${st}]</span>
-          <span style="color:var(--rec); white-space:nowrap">“${q}”</span>
+          <span style="color:var(--muted); white-space:nowrap">${esc(ts)} [${esc(st)}]</span>
+          <span style="color:var(--rec); white-space:nowrap">“${esc(q)}”</span>
         </div>`;
       }).join("");
       const mmFailedEl = document.getElementById("mmFailedQueries");
@@ -847,7 +851,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       const rows = Object.entries(byAction).map(([act, st]) => {
         const pct = st.accuracy_pct !== null && st.accuracy_pct !== undefined ? (st.accuracy_pct + "%") : "-";
         return `<div style="display:flex; justify-content:space-between; padding:2px 0; border-bottom:1px solid rgba(255,255,255,0.04); font-size:11.5px">
-          <span style="color:var(--muted)">${act}</span>
+          <span style="color:var(--muted)">${esc(act)}</span>
           <span style="font-variant-numeric:tabular-nums">${st.ok} / ${st.total} = <strong>${pct}</strong></span>
         </div>`;
       }).join("");
@@ -920,13 +924,15 @@ DASHBOARD_HTML = r"""<!doctype html>
         div.innerHTML = `
           <div style="display:flex; align-items:center; gap:8px; min-width:0; overflow:hidden">
             <span class="badge ${badgeCls}">${badgeText}</span>
-            <strong style="color:var(--fg); white-space:nowrap">${item.source}</strong>
+            <strong style="color:var(--fg); white-space:nowrap">${esc(item.source)}</strong>
             <span style="color:var(--muted)">→</span>
-            <strong style="color:var(--accent); white-space:nowrap">${item.target}</strong>
-            <span style="color:var(--muted); font-size:11.5px; white-space:nowrap">(확인 ${item.confirmations}회 · 유사도 ${sim})</span>
+            <strong style="color:var(--accent); white-space:nowrap">${esc(item.target)}</strong>
+            <span style="color:var(--muted); font-size:11.5px; white-space:nowrap">(확인 ${esc(item.confirmations)}회 · 유사도 ${sim})</span>
           </div>
-          <button style="padding:3px 8px; font-size:11px; margin-left:8px" onclick="forgetLearningEntry('${item.source.replace(/'/g, "\\'")}')">삭제</button>
+          <button style="padding:3px 8px; font-size:11px; margin-left:8px" data-forget>삭제</button>
         `;
+        const forgetBtn = div.querySelector("button[data-forget]");
+        if (forgetBtn) forgetBtn.addEventListener("click", () => forgetLearningEntry(item.source));
         listEl.appendChild(div);
       }
     } catch (_) {}

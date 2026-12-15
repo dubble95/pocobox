@@ -803,6 +803,9 @@ DISPLAY_HTML = r"""<!doctype html>
 
 <script>
   const CLIENT_UI_VERSION = "__UI_VERSION__";
+  function esc(s) {
+    return String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  }
   const IS_KIOSK = new URLSearchParams(location.search).get("kiosk") === "1";
   let lastCoverKey = "";
   let hideTimer = null;
@@ -1679,7 +1682,7 @@ DISPLAY_HTML = r"""<!doctype html>
       const isOk = ev.event === "correct" || ev.event === "finished";
       const mode = isOk ? "ok" : "quiz";
       const autoHide = ev.active ? 0 : 14000;
-      showSubtitle(mode, ev.header || "🎧 영어 리스닝 퀴즈", ev.text || "", ev.status || "", autoHide);
+      showSubtitle(mode, esc(ev.header || "🎧 영어 리스닝 퀴즈"), ev.text || "", ev.status || "", autoHide);
       return;
     }
 

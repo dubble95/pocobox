@@ -68,6 +68,15 @@ class DisplayUITests(unittest.TestCase):
         self.assertIn(r".replace(/\n+/g", js)
         _check_js_syntax(js)
 
+    def test_dynamic_ui_text_is_escaped_before_innerhtml(self) -> None:
+        self.assertIn("function esc(", DASHBOARD_HTML)
+        self.assertIn("${esc(text)}", DASHBOARD_HTML)
+        self.assertIn("${esc(item.source)}", DASHBOARD_HTML)
+        self.assertIn("data-forget", DASHBOARD_HTML)
+        self.assertNotIn('onclick="forgetLearningEntry(', DASHBOARD_HTML)
+        self.assertIn("function esc(", DISPLAY_HTML)
+        self.assertIn('esc(ev.header || "🎧 영어 리스닝 퀴즈")', DISPLAY_HTML)
+
     def test_dashboard_now_playing_progress_uses_lms_position(self) -> None:
         self.assertIn('id="npProgress"', DASHBOARD_HTML)
         self.assertIn('id="npTime"', DASHBOARD_HTML)
