@@ -38,6 +38,7 @@ scp "${REPO_DIR}/infra/voice/pocobox-voice.desktop" "${HOST}:/tmp/pocobox-deploy
 scp "${REPO_DIR}/infra/system/99-pocobox-no-powersave.conf" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/system/99-pocobox-nosuspend.conf" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/system/55_pocobox.nft" "${HOST}:/tmp/pocobox-deploy/"
+scp "${REPO_DIR}/infra/system/99-pocobox-journald.conf" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/display/pocobox_cage_touch.c" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/display/build-cage-touch.sh" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/display/greetd-kiosk.toml" "${HOST}:/tmp/pocobox-deploy/"
@@ -76,7 +77,7 @@ if command -v docker >/dev/null 2>&1; then
 fi
 systemd-analyze verify "${SRC}"/pocobox-*.service
 
-mkdir -p /srv/pocobox/lms/config /srv/pocobox/lms/music /srv/pocobox/lms/playlist /srv/pocobox/stt /srv/pocobox/bin/voice_control/assets /srv/pocobox/logs/wake_clips /srv/pocobox/logs/command_clips /etc/pocobox /var/lib/pocobox /etc/NetworkManager/conf.d /etc/systemd/sleep.conf.d /etc/systemd/system/greetd.service.d /etc/pulse/client.conf.d /etc/firefox/policies /home/user/.local/share/applications
+mkdir -p /srv/pocobox/lms/config /srv/pocobox/lms/music /srv/pocobox/lms/playlist /srv/pocobox/stt /srv/pocobox/bin/voice_control/assets /srv/pocobox/logs/wake_clips /srv/pocobox/logs/command_clips /etc/pocobox /var/lib/pocobox /etc/NetworkManager/conf.d /etc/systemd/sleep.conf.d /etc/systemd/system/greetd.service.d /etc/systemd/journald.conf.d /etc/pulse/client.conf.d /etc/firefox/policies /home/user/.local/share/applications
 chown user:user /var/lib/pocobox
 
 install -m 0644 "${SRC}/docker-compose.yml" /srv/pocobox/lms/docker-compose.yml
@@ -175,6 +176,11 @@ udevadm trigger --subsystem-match=input --action=change 2>/dev/null || true
 install -m 0644 "${SRC}/99-pocobox-no-powersave.conf" /etc/NetworkManager/conf.d/99-pocobox-no-powersave.conf
 install -m 0644 "${SRC}/99-pocobox-nosuspend.conf" /etc/systemd/sleep.conf.d/99-pocobox-nosuspend.conf
 install -m 0644 "${SRC}/55_pocobox.nft" /etc/nftables.d/55_pocobox.nft
+if ! cmp -s "${SRC}/99-pocobox-journald.conf" /etc/systemd/journald.conf.d/99-pocobox-journald.conf 2>/dev/null; then
+  install -m 0644 "${SRC}/99-pocobox-journald.conf" /etc/systemd/journald.conf.d/99-pocobox-journald.conf
+  systemctl restart systemd-journald 2>/dev/null || true
+fi
+journalctl --vacuum-size=200M >/dev/null 2>&1 || true
 install -m 0644 -o user -g user "${SRC}/pocobox-voice.desktop" /home/user/.local/share/applications/pocobox-voice.desktop
 
 addgroup user input 2>/dev/null || true
