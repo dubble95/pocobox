@@ -36,6 +36,7 @@ scp "${REPO_DIR}/infra/display/build-cage-touch.sh" "${HOST}:/tmp/pocobox-deploy
 scp "${REPO_DIR}/infra/display/greetd-kiosk.toml" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/display/display.env" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/display/pocobox-kiosk-start.sh" "${HOST}:/tmp/pocobox-deploy/"
+scp "${REPO_DIR}/infra/display/policies.json" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/display/pocobox-autorotate.py" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/display/pocobox-autorotate.service" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/display/pocobox-backlight.py" "${HOST}:/tmp/pocobox-deploy/"
@@ -61,13 +62,14 @@ UI_VERSION_PLACEHOLDER
 # Reject malformed configuration before replacing any installed files or
 # restarting services. These checks only read the staged deployment inputs.
 python3 -m compileall -q -f "${SRC}"
+python3 -m json.tool "${SRC}/policies.json" >/dev/null
 if command -v docker >/dev/null 2>&1; then
   docker compose -f "${SRC}/docker-compose.yml" config -q
   docker compose -f "${SRC}/stt/docker-compose.yml" config -q
 fi
 systemd-analyze verify "${SRC}"/pocobox-*.service
 
-mkdir -p /srv/pocobox/lms/config /srv/pocobox/lms/music /srv/pocobox/lms/playlist /srv/pocobox/stt /srv/pocobox/bin/voice_control/assets /srv/pocobox/logs/wake_clips /srv/pocobox/logs/command_clips /etc/pocobox /var/lib/pocobox /etc/NetworkManager/conf.d /etc/systemd/sleep.conf.d /etc/systemd/system/greetd.service.d /etc/pulse/client.conf.d /home/user/.local/share/applications
+mkdir -p /srv/pocobox/lms/config /srv/pocobox/lms/music /srv/pocobox/lms/playlist /srv/pocobox/stt /srv/pocobox/bin/voice_control/assets /srv/pocobox/logs/wake_clips /srv/pocobox/logs/command_clips /etc/pocobox /var/lib/pocobox /etc/NetworkManager/conf.d /etc/systemd/sleep.conf.d /etc/systemd/system/greetd.service.d /etc/pulse/client.conf.d /etc/firefox/policies /home/user/.local/share/applications
 chown user:user /var/lib/pocobox
 
 install -m 0644 "${SRC}/docker-compose.yml" /srv/pocobox/lms/docker-compose.yml
@@ -131,6 +133,23 @@ if [ -f /etc/UPower/UPower.conf ]; then
     systemctl try-restart upower.service 2>/dev/null || true
 fi
 install -m 0644 "${SRC}/greetd-kiosk.toml" /etc/pocobox/greetd-kiosk.toml
+python3 - "${SRC}/policies.json" <<'PY'
+import json
+import os
+from pathlib import Path
+import sys
+
+base_path = Path("/usr/lib/firefox-esr/distribution/policies.json")
+out_path = Path("/etc/firefox/policies/policies.json")
+base = json.loads(base_path.read_text()) if base_path.exists() else {"policies": {}}
+overlay = json.loads(Path(sys.argv[1]).read_text())
+merged = dict(base)
+merged["policies"] = {**base.get("policies", {}), **overlay["policies"]}
+tmp_path = out_path.with_suffix(".json.tmp")
+tmp_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+os.chmod(tmp_path, 0o644)
+os.replace(tmp_path, out_path)
+PY
 
 install -m 0644 "${SRC}/pocobox-pulseaudio.service" /etc/systemd/system/pocobox-pulseaudio.service
 install -m 0644 "${SRC}/99-pocobox-no-autospawn.conf" /etc/pulse/client.conf.d/99-pocobox-no-autospawn.conf

@@ -1,0 +1,38 @@
+{
+  "policies": {
+    "AppAutoUpdate": false,
+    "BackgroundAppUpdate": false,
+    "DisableFirefoxAccounts": true,
+    "DisableFormHistory": true,
+    "DisablePasswordReveal": true,
+    "DisablePrivateBrowsing": true,
+    "DisableProfileImport": true,
+    "DisableProfileRefresh": true,
+    "DontCheckDefaultBrowser": true,
+    "NetworkPrediction": false,
+    "OfferToSaveLogins": false,
+    "PasswordManagerEnabled": false,
+    "Permissions": {
+      "Camera": {
+        "BlockNewRequests": true,
+        "Locked": true
+      },
+      "Microphone": {
+        "BlockNewRequests": true,
+        "Locked": true
+      },
+      "Location": {
+        "BlockNewRequests": true,
+        "Locked": true
+      },
+      "Notifications": {
+        "BlockNewRequests": true,
+        "Locked": true
+      },
+      "ScreenShare": {
+        "BlockNewRequests": true,
+        "Locked": true
+      }
+    }
+  }
+}
