@@ -46,7 +46,7 @@ pocobox/
 │   ├── squeezelite/            # Native ARM64 Squeezelite build script & service
 │   ├── usb-dac/                # USB-C Host DTB patch/restore scripts & DAC autoplay service
 │   ├── display/                # greetd kiosk config & backlight service
-│   └── system/                 # Wi-Fi no-powersave, no-suspend, nftables firewall rules
+│   └── system/                 # Wi-Fi no-powersave, no-suspend, nftables firewall rules, journald size cap
 ├── scripts/
 │   └── deploy.sh               # One-command full stack deployment to pocobox
 └── tests/
