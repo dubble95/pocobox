@@ -68,6 +68,14 @@ class TestYouTubeDiagnosticLogging(unittest.TestCase):
         self.assertEqual(throttle.record("mse-unsupported-mime", now=160.0), 99)
         self.assertEqual(throttle.record("viewer-media-error", now=160.0), 99)
 
+    def test_repeated_progress_snapshots_are_summarized(self) -> None:
+        throttle = RepeatedYouTubeIssueLog(interval_sec=60.0)
+        self.assertEqual(throttle.record("progress", now=100.0), 0)
+        self.assertIsNone(throttle.record("progress", now=100.1))
+        self.assertIsNone(throttle.record("progress", now=159.9))
+        self.assertEqual(throttle.record("progress", now=160.0), 2)
+        self.assertEqual(throttle.record("pump-video", now=160.0), 0)
+
 
 class TestVoiceTextDryRunQuery(unittest.TestCase):
     """/voice/text must honor curl-style query flags, not only JSON fields."""
@@ -116,6 +124,34 @@ class TestVoiceTextDryRunQuery(unittest.TestCase):
         handler, controller, sent = self._handler()
         self._post(handler, "/voice/text?dry_run=true&use_cloud=1", {"text": "아이유 밤편지 틀어줘"})
         controller.handle_text.assert_called_once_with("아이유 밤편지 틀어줘", dry_run=True, use_cloud=True)
+
+
+class TestYouTubeProgressEndpoint(unittest.TestCase):
+    def _handler(self):
+        handler_cls = make_handler(MagicMock())
+        handler = handler_cls.__new__(handler_cls)
+        sent = []
+        handler._send_json = lambda code, payload: sent.append((code, payload))
+        return handler, sent
+
+    def _post_progress(self, handler):
+        body = json.dumps({"reason": "progress", "detail": "{}"}).encode("utf-8")
+        handler.path = "/youtube/debug"
+        handler.headers = {"Content-Length": str(len(body))}
+        handler.rfile = io.BytesIO(body)
+        handler.do_POST()
+
+    def test_progress_requests_keep_responses_but_throttle_logs(self):
+        handler, sent = self._handler()
+        with self.assertLogs("pocobox-voice", level="INFO") as captured:
+            for _ in range(200):
+                self._post_progress(handler)
+        progress_logs = [
+            record for record in captured.records
+            if "YOUTUBE-MEDIA progress" in record.getMessage()
+        ]
+        self.assertEqual(len(progress_logs), 1)
+        self.assertEqual(sent, [(200, {"ok": True})] * 200)
 
 
 if __name__ == "__main__":

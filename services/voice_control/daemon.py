@@ -2837,7 +2837,7 @@ def start_hw_button_watcher(controller: VoiceController) -> None:
 
 
 class RepeatedYouTubeIssueLog:
-    """Keep repeated viewer capability failures useful without flooding the journal."""
+    """Keep repeated viewer diagnostics useful without flooding the journal."""
 
     def __init__(self, interval_sec: float = 60.0) -> None:
         self.interval_sec = interval_sec
@@ -2847,7 +2847,7 @@ class RepeatedYouTubeIssueLog:
 
     def record(self, reason: str, now: float | None = None) -> int | None:
         """Return the suppressed count to log, or None while inside the interval."""
-        if reason not in {"mse-unsupported-mime", "viewer-media-error"}:
+        if reason not in {"mse-unsupported-mime", "viewer-media-error", "progress"}:
             return 0
         current = time.monotonic() if now is None else now
         with self._lock:
@@ -3358,12 +3358,12 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
                     data = {}
                 reason = str(data.get("reason"))
                 detail = str(data.get("detail"))[:2000]
-                if reason == "progress":
-                    log.info("YOUTUBE-MEDIA %s | %s", reason, detail)
-                else:
-                    suppressed = youtube_issue_logs.record(reason)
-                    if suppressed is not None:
-                        suffix = f" | suppressed_repeats={suppressed}" if suppressed else ""
+                suppressed = youtube_issue_logs.record(reason)
+                if suppressed is not None:
+                    suffix = f" | suppressed_repeats={suppressed}" if suppressed else ""
+                    if reason == "progress":
+                        log.info("YOUTUBE-MEDIA progress | %s%s", detail, suffix)
+                    else:
                         log.warning("YOUTUBE-MEDIA issue: %s | %s%s", reason, detail, suffix)
                 self._send_json(200, {"ok": True})
                 return
