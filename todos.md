@@ -2,7 +2,6 @@
 
 ## 2026-12-15 후속 실험
 
-- TODO-2026-12-15 (V25): RNNoise `vad_prob` 기반 shadow VAD를 현행 dynamic `wake_cmd_floor` 대비 paired 평가. RNNoise가 이미 DSP 경로에 있어 추가 의존성 없이 shadow 지표만 수집 가능. 명령 완료 p50 ≥10% 단축 또는 거짓 종료율 ≥20% 감소를 사전 채택 임계치로 하고, 거짓 트리거율 증가·STT 정확도 회귀·메모리/CPU 증가 >10%가 있으면 롤백. **deferred**.
 - TODO-2026-12-15 (A15): `VOICE_AEC3_DELAY_MS` sweep으로 AEC3 capture/render delay를 조정해 잔향 억제 이득을 실기기에서 측정. 현재 AEC3 active 상태에서 delay 후보값별 AEC 성능·명령 인식률·지연을 비교하고 이득이 없으면 기본값 유지. **deferred**.
 - TODO-2026-12-15 (D13): OpenAI fallback 모델 마이그레이션. `gpt-4o-mini`는 2027-01-14, `gpt-4o-mini-transcribe`는 2027-02-26 폐지 예정이므로 `gpt-6-luna` 및 `gpt-transcribe`/`gpt-live-transcribe`로 사전 전환을 계획·검증한다. 공식 deprecations 문서: https://developers.openai.com/api/docs/deprecations (2026-12-15 확인). 로컬 우선·텍스트 전용 cloud fallback 정책은 유지하고, 전환 후 음성 명령 회귀와 `/health`·`/ready`·dry-run을 재검증한다. **deferred**.
 - TODO-2026-12-15 (D14): postmarketOS v26.12(Alpine 3.25) 경로 및 Firefox ESR 백포트 갱신 계획. Alpine v3.24·v3.25 모두 firefox-esr 153.8.0-r0만 제공해 ESR 153.9(high impact)가 차단된 상태이므로, pmOS v26.12 마이그레이션 시 ESR 153.9 이상 확보 여부·kiosk 호환성·자동 복구를 함께 검증한다. **deferred**.
@@ -10,7 +9,7 @@
 
 ## 2026-12-14 후속 실험
 
-- TODO-2026-12-14 (V24): Silero VAD v6.3과 TEN VAD 1.0.6.10(ONNX)를 현행 dynamic `wake_cmd_floor` VAD 대비 실기기 paired A/B로 평가. ① 동일 실기기 music/noise/command 조건에서 최소 50회씩 paired 측정, ② 명령 완료 p50 ≥10% 단축 또는 거짓 종료율 ≥20% 감소가 사전 채택 임계치, ③ 거짓 트리거율 증가 없음·STT 정확도 회귀 없음·메모리/CPU 증가 ≤10%. FireRedVAD(sherpa master PR #4467)는 별도 VAD 실험로 분리하고, sherpa 2.0.5+ 안정 릴리스 출시 전까지는 현행 dynamic VAD 유지. — 2026-12-14 PyPI에서 Silero 6.3, TEN VAD 1.0.6.10 사용 가능을 확인했으나 `ssh pocobox` 연결 불가(No route to host)로 실기기 paired 실험 불가. **blocked**: 실기기 SSH 접속 복구 후 재개. 현행 dynamic VAD·sherpa-onnx 2.0.4·SenseVoice 2024-07-17 INT8·`lang=ko`·`cpuset=4-7`은 변경 없음.
+- TODO-2026-12-14 (V24): Silero VAD v6.3과 TEN VAD 1.0.6.10(ONNX)를 현행 dynamic `wake_cmd_floor` VAD 대비 실기기 paired A/B로 평가. ① 동일 실기기 music/noise/command 조건에서 최소 50회씩 paired 측정, ② 명령 완료 p50 ≥10% 단축 또는 거짓 종료율 ≥20% 감소가 사전 채택 임계치, ③ 거짓 트리거율 증가 없음·STT 정확도 회귀 없음·메모리/CPU 증가 ≤10%. FireRedVAD(sherpa master PR #4467)는 별도 VAD 실험로 분리하고, sherpa 2.0.5+ 안정 릴리스 출시 전까지는 현행 dynamic VAD 유지. — 2026-12-14 실기기 SSH 접속 복구(ping 3/3, SSH_OK, :8765/health ok:true) 후 TEN VAD 1.0.6.10 pip 설치·aarch64 ONNX 소스 빌드 완료. 50회×3조건(명령/음악/소음) paired 평가 완료: **Silero VAD v6.3 감지 실패(확률 최대 ~0.08, 임계값 0.5 미달, 0/50 모든 조건)**. **TEN VAD는 동적 VAD와 동등 성능(명령 p50 1.920s vs 1.920s, 음악 1.920s vs 1.900s, 개선 없음)**. 채택 임계치(명령 완료 p50 ≥10% 단축 또는 거짓 종료 ≥20% 감소)를 만족하는 대안 없음. **현행 dynamic VAD 유지 결정**. 소음 조건에서 동적·TEN 모두 false_trig 50/50(노이즈 RMS가 40.0 임계값 초과)는 기존 동작과 일치. TEN VAD 라이브러리·모델은 /tmp/tenvad_models, /tmp/ten-vad에 보관(재평가 시 재사용). sherpa-onnx 2.0.4·SenseVoice 2024-07-17 INT8·lang=ko·cpuset=4-7 변경 없음.
 
 ## 2026-12-08 후속 실험
 

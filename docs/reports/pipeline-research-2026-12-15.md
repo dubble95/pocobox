@@ -174,3 +174,21 @@ ssh pocobox 'systemctl is-active pocobox-voice pocobox-squeezelite pocobox-dac-a
 - Silero VAD: https://github.com/snakers4/silero-vad
 - TEN VAD: https://github.com/TEN-framework/ten-vad
 - RNNoise: https://github.com/xiph/rnnoise
+
+## 11. 후속 TODO 실험 — V25 RNNoise `vad_prob` shadow VAD
+
+- **사전 설계:** 한 변수만 RNNoise `vad_prob >= 0.5`로 바꾼 shadow-only 비교. command/music/noise 각 20쌍, 20ms chunk, 후행 무음 0.7초, no-speech 3.5초, 최대 4.8초. 명령 완료 p50 ≥10% 단축 또는 조기 종료율 ≥20% 감소 시에만 채택 검토. 거짓 트리거 증가, STT exact 일치 회귀, CPU/RSS 10% 초과 증가는 기각 조건.
+- **측정 방법:** 실기기 `/usr/lib/librnnoise.so.0`의 10ms `rnnoise_process_frame`을 사용하고 동일 16kHz PCM을 48kHz로 확장해 2프레임씩 처리했다. control은 현행 dynamic `wake_cmd_floor` 알고리즘이다. STT는 운영 SenseVoice 2024-07-17 INT8 `/transcribe?language=ko`에 각 trimmed clip을 보내 원본 fixture 전사와 정규화 후 비교했다. 운영 VAD와 오디오 경로는 변경하지 않았다.
+
+| 조건 | 지표 | dynamic control | RNNoise candidate | 판정 |
+| --- | --- | ---: | ---: | --- |
+| command (n=20) | 완료 p50 | 1.94s | 1.94s | 개선 없음 |
+| music+command (n=20) | 완료 p50 | 1.94s | 1.96s | 1.0% 악화 |
+| command+music (n=40) | 조기 종료 | 0/40 | 0/40 | 동등 |
+| music-only (n=20) | 거짓 트리거 | 20/20 | 20/20 | 증가 없음, 미해결 |
+| command (n=20) | STT exact | 3/20 | 3/20 | 회귀 없음 |
+| music+command (n=20) | STT exact | 0/20 | 0/20 | 회귀 없음 |
+| 전체 VAD 처리 | CPU time | 0.124s | 3.644s | 29.36배, 가드레일 위반 |
+
+- **결정:** **rejected**. p50 단축과 조기 종료 감소가 없고 CPU가 크게 증가해 운영 dynamic VAD를 유지한다. 최대 RSS는 실험 프로세스 누적 peak 46,328KiB로, 이미 RNNoise를 적재한 운영 프로세스의 별도 RSS 증가를 입증하는 독립 측정은 아니므로 메모리 개선/회귀는 주장하지 않는다. CPU 기각만으로도 채택 조건을 충족하지 않는다.
+- **제한:** command/music/noise 각 20쌍은 deterministic fixture 기반이며 50쌍 이상의 실제 living-room 장시간 표본은 아니다. 그러나 사전 임계치와 CPU 가드레일을 명확히 통과하지 못해 추가 운영 후보 실험은 진행하지 않았다.
