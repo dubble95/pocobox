@@ -165,6 +165,11 @@ print(JSON.stringify({{before:JSON.parse(before),duringVisible:JSON.parse(during
         self.assertEqual(result["afterVisible"], {key: value + (1 if key not in ("sse", "metrics") else 0) for key, value in result["duringHidden"].items()})
         self.assertEqual(result["intervals"], 2)
 
+    def test_dashboard_title_includes_ui_version(self) -> None:
+        self.assertIn(f"<title>PocoBox Live Dashboard v{UI_VERSION}</title>", DASHBOARD_HTML)
+        self.assertIn(f"PocoBox Live Dashboard v{UI_VERSION}", DASHBOARD_HTML)
+        self.assertNotIn("__UI_VERSION__", DASHBOARD_HTML)
+
     def test_display_is_fullscreen_without_persistent_bars(self) -> None:
         self.assertEqual(UI_VERSION, "15")
         self.assertIn('viewport-fit=cover', DISPLAY_HTML)
