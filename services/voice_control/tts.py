@@ -144,6 +144,143 @@ _TRAILING_EN_NUM_RE = re.compile(r"^([\s:-]+\d+(?:[.:]\d+)?(?:st|nd|rd|th)?)")
 _HAS_SPEAKABLE_RE = re.compile(rf"[가-힣ㄱ-ㅎㅏ-ㅣ0-9{_LATIN_CHARS}]")
 _EN_ABBREV_END_RE = re.compile(r"\b(?:no|op|mr|mrs|ms|dr|st|feat|ft|vs|pt|vol|jr|sr|prof|[a-z])\.$", re.IGNORECASE)
 
+# Korean number readings for TTS. Local neural Korean TTS (Supertonic-3) does not
+# pronounce bare Arabic digits reliably, so convert numbers to Hangul before synthesis.
+_KO_DIGIT_WORDS = ("영", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구")
+_KO_BIG_UNITS = ("", "만", "억", "조", "경")
+_KO_NATIVE_ONES = ("", "한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉")
+_KO_NATIVE_TENS = ("", "열", "스물", "서른", "마흔", "쉰", "예순", "일흔", "여든", "아흔")
+_KO_NATIVE_COUNTER_RE = re.compile(
+    r"(?<![\dA-Za-z])(\d{1,2})\s*("
+    r"시간|사람|마리|가지|켤레|그릇|접시|군데|개(?!월)|명|살|잔|병|권|장|대|시|달|벌|송이|채|곳"
+    r")"
+)
+_KO_UNIT_WORDS: tuple[tuple[str, str], ...] = (
+    ("km/h", "킬로미터 퍼 아워"),
+    ("m/s", "미터 퍼 세컨드"),
+    ("°c", "도씨"),
+    ("°f", "도에프"),
+    ("khz", "킬로헤르츠"),
+    ("mhz", "메가헤르츠"),
+    ("ghz", "기가헤르츠"),
+    ("km", "킬로미터"),
+    ("cm", "센티미터"),
+    ("mm", "밀리미터"),
+    ("kg", "킬로그램"),
+    ("mg", "밀리그램"),
+    ("ml", "밀리리터"),
+    ("ms", "밀리초"),
+    ("hz", "헤르츠"),
+    ("gb", "기가바이트"),
+    ("mb", "메가바이트"),
+    ("kb", "킬로바이트"),
+    ("tb", "테라바이트"),
+    ("db", "데시벨"),
+    ("fps", "에프피에스"),
+    ("bpm", "비피엠"),
+    ("%", "퍼센트"),
+)
+_KO_UNIT_MAP = {u.lower(): w for u, w in _KO_UNIT_WORDS}
+_KO_UNIT_PATTERN = "|".join(re.escape(u) for u, _ in _KO_UNIT_WORDS)
+_KO_NUM_UNIT_RE = re.compile(
+    rf"(?<![\dA-Za-z.])(-?\d+(?:\.\d+)?)\s*({_KO_UNIT_PATTERN})(?![A-Za-z])",
+    re.IGNORECASE,
+)
+_KO_DECIMAL_RE = re.compile(r"(?<![\dA-Za-z.])(-?\d+\.\d+)(?![\d.])")
+_KO_COMMA_NUM_RE = re.compile(r"(?<![\dA-Za-z,])(\d{1,3}(?:,\d{3})+)(?![\d,])")
+_KO_INT_RE = re.compile(r"(?<![\dA-Za-z.])(-?\d+)(?![\dA-Za-z])")
+
+
+def _sino_korean_int(n: int) -> str:
+    """Convert an integer to its Sino-Korean reading (e.g. 268 -> 이백육십팔)."""
+    if n == 0:
+        return "영"
+    if n < 0:
+        return "마이너스 " + _sino_korean_int(-n)
+    groups: list[int] = []
+    value = n
+    while value > 0:
+        groups.append(value % 10000)
+        value //= 10000
+    parts: list[str] = []
+    for gi in range(len(groups) - 1, -1, -1):
+        g = groups[gi]
+        if g == 0:
+            continue
+        big_unit = _KO_BIG_UNITS[gi] if gi < len(_KO_BIG_UNITS) else ""
+        if gi > 0:
+            if g == 1 and big_unit == "만":
+                parts.append(big_unit)
+                continue
+            if g == 1 and big_unit in ("억", "조", "경"):
+                parts.append("일" + big_unit)
+                continue
+        word = ""
+        for pos, unit in ((1000, "천"), (100, "백"), (10, "십"), (1, "")):
+            d = (g // pos) % 10
+            if d == 0:
+                continue
+            if d == 1 and unit:
+                word += unit
+            else:
+                word += _KO_DIGIT_WORDS[d] + unit
+        parts.append(word + big_unit)
+    return "".join(parts)
+
+
+def _native_korean_counter_num(n: int) -> str:
+    """Convert 1..99 to native Korean numeral used before counters (한/두/세/네 ...)."""
+    if n == 20:
+        return "스무"
+    if n >= 10:
+        tens, ones = divmod(n, 10)
+        return _KO_NATIVE_TENS[tens] + _KO_NATIVE_ONES[ones]
+    return _KO_NATIVE_ONES[n]
+
+
+def _ko_number_text(num_text: str) -> str:
+    text = (num_text or "").strip()
+    if text.startswith("-"):
+        return "마이너스 " + _ko_number_text(text[1:])
+    if "." in text:
+        whole, frac = text.split(".", 1)
+        frac_words = "".join(_KO_DIGIT_WORDS[int(ch)] for ch in frac if ch.isdigit())
+        return _sino_korean_int(int(whole)) + " 점 " + frac_words
+    if (len(text) > 1 and text.startswith("0")) or len(text) > 16:
+        return "".join(_KO_DIGIT_WORDS[int(ch)] for ch in text)
+    return _sino_korean_int(int(text))
+
+
+def normalize_korean_numbers(text: str) -> str:
+    """Convert Arabic numerals in Korean TTS text to natural Hangul readings."""
+    if not text or not re.search(r"\d", text):
+        return text
+
+    s = _KO_NUM_UNIT_RE.sub(
+        lambda m: f"{_ko_number_text(m.group(1))} {_KO_UNIT_MAP[m.group(2).lower()]}",
+        text,
+    )
+    s = _KO_DECIMAL_RE.sub(lambda m: _ko_number_text(m.group(1)), s)
+    s = _KO_COMMA_NUM_RE.sub(lambda m: _sino_korean_int(int(m.group(1).replace(",", ""))), s)
+
+    def _native_counter(m: re.Match[str]) -> str:
+        raw_num = m.group(1)
+        counter = m.group(2)
+        if raw_num.startswith("0") and len(raw_num) > 1:
+            return m.group(0)
+        n = int(raw_num)
+        if n <= 0:
+            return f"영 {counter}"
+        if counter == "시" and n > 12:
+            return f"{_sino_korean_int(n)} 시"
+        if n > 99:
+            return f"{_sino_korean_int(n)} {counter}"
+        return f"{_native_korean_counter_num(n)} {counter}"
+
+    s = _KO_NATIVE_COUNTER_RE.sub(_native_counter, s)
+    s = _KO_INT_RE.sub(lambda m: _ko_number_text(m.group(1)), s)
+    return s
+
 
 def _detect_tts_lang(text: str) -> str:
     if _HANGUL_RE.search(text):
@@ -553,6 +690,8 @@ def synthesize_pcm(
     pitch_hz: int,
 ) -> bytes:
     """Synthesize text into 24kHz mono s16le PCM bytes (best-effort, returns b'' on failure)."""
+    if lang == "ko":
+        text = normalize_korean_numbers(text)
     if voice == "kokoro-en" or voice.startswith("kokoro"):
         try:
             wav_bytes = fetch_kokoro_tts_wav(text)

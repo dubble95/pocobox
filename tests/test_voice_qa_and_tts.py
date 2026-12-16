@@ -28,6 +28,7 @@ from voice_control.rule_parser import _format_kst_date, _format_kst_time, parse_
 from voice_control.tts import (  # noqa: E402
     _trim_pcm_silence,
     clean_for_speech,
+    normalize_korean_numbers,
     resolve_bilingual_voices,
     speak_text,
     split_bilingual_segments,
@@ -134,6 +135,66 @@ class TestVoiceQAAndTTS(unittest.TestCase):
         self.assertGreaterEqual(len(chunks), 2)
         for c in chunks:
             self.assertLessEqual(len(c), 120)
+
+    def test_korean_tts_number_normalization(self) -> None:
+        # Startup greeting: bare digits must become Hangul before local Korean TTS
+        self.assertEqual(
+            normalize_korean_numbers("안녕하세요, 포코박스 268입니다."),
+            "안녕하세요, 포코박스 이백육십팔입니다.",
+        )
+        self.assertEqual(normalize_korean_numbers("포코박스 7입니다."), "포코박스 칠입니다.")
+        self.assertEqual(
+            normalize_korean_numbers("오늘은 2026년 12월 16일 수요일입니다."),
+            "오늘은 이천이십육년 십이월 십육일 수요일입니다.",
+        )
+        self.assertEqual(normalize_korean_numbers("현재 버전은 100입니다."), "현재 버전은 백입니다.")
+        self.assertEqual(normalize_korean_numbers("10000원"), "만원")
+        self.assertEqual(normalize_korean_numbers("1,234,567원"), "백이십삼만사천오백육십칠원")
+
+        # Decimals, negatives, leading zeros, digit-by-digit strings
+        self.assertEqual(normalize_korean_numbers("기온은 -3.5°C입니다."), "기온은 마이너스 삼 점 오 도씨입니다.")
+        self.assertEqual(normalize_korean_numbers("0.5초"), "영 점 오초")
+        self.assertEqual(normalize_korean_numbers("007"), "영영칠")
+
+        # Native Korean counters vs Sino-Korean readings
+        self.assertEqual(normalize_korean_numbers("1시간"), "한 시간")
+        self.assertEqual(normalize_korean_numbers("2명"), "두 명")
+        self.assertEqual(normalize_korean_numbers("20살"), "스무 살")
+        self.assertEqual(normalize_korean_numbers("3개월"), "삼개월")
+        self.assertEqual(normalize_korean_numbers("12시"), "열두 시")
+        self.assertEqual(normalize_korean_numbers("15시"), "십오 시")
+        self.assertEqual(normalize_korean_numbers("21개"), "스물한 개")
+
+        # Units
+        self.assertEqual(
+            normalize_korean_numbers("현재 기온은 15°C이고 풍속은 3m/s, 거리는 10km, 샘플레이트는 48kHz입니다."),
+            "현재 기온은 십오 도씨이고 풍속은 삼 미터 퍼 세컨드, 거리는 십 킬로미터, 샘플레이트는 사십팔 킬로헤르츠입니다.",
+        )
+        self.assertEqual(normalize_korean_numbers("음량은 70%입니다."), "음량은 칠십 퍼센트입니다.")
+
+        # Text without digits is untouched
+        self.assertEqual(normalize_korean_numbers("안녕하세요."), "안녕하세요.")
+        self.assertEqual(normalize_korean_numbers(""), "")
+
+        # synthesize_pcm(lang="ko") feeds normalized Hangul to local Korean TTS
+        import io
+        import struct
+        import wave
+
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(24000)
+            wf.writeframes(struct.pack("<h", 3000) * 240)
+        valid_wav = buf.getvalue()
+        with mock.patch("voice_control.tts.fetch_local_tts_wav", return_value=valid_wav) as mock_local:
+            from voice_control.tts import synthesize_pcm
+
+            synthesize_pcm("안녕하세요, 포코박스 268입니다.", lang="ko", voice="supertonic-ko", rate_pct=0, pitch_hz=0)
+            mock_local.assert_called_once_with(
+                "안녕하세요, 포코박스 이백육십팔입니다.", lang="ko", num_steps=5
+            )
 
     def test_controller_ducks_and_speaks_qa_answer(self) -> None:
         with mock.patch.dict(os.environ, {"CONTINUOUS_LISTEN": "0", "VOICE_DUCK_ENABLED": "1", "VOICE_DUCK_VOLUME": "18"}):
