@@ -1887,7 +1887,7 @@ class VoiceController:
                 self.continuous_listener.playing_multiplier = float(d["playing_multiplier"])
                 self.continuous_listener.rms_fallback_during_music = bool(d["rms_fallback_during_music"])
                 if self.continuous_listener.aec3:
-                    self.continuous_listener.aec3.set_delay_ms(int(d["aec3_delay_ms"]))
+                    self.continuous_listener.set_aec3_delay_ms(int(d["aec3_delay_ms"]))
                 if "music_confirm_chunks" in d and self.continuous_listener.wake_spotter:
                     self.continuous_listener.wake_spotter.music_confirm_chunks = int(d["music_confirm_chunks"])
                 if "music_min_conf" in d and self.continuous_listener.wake_spotter:
@@ -1957,7 +1957,7 @@ class VoiceController:
         if "rms_fallback_during_music" in data and self.continuous_listener:
             self.continuous_listener.rms_fallback_during_music = bool(data["rms_fallback_during_music"])
         if "aec3_delay_ms" in data and self.continuous_listener and self.continuous_listener.aec3:
-            self.continuous_listener.aec3.set_delay_ms(int(float(data["aec3_delay_ms"])))
+            self.continuous_listener.set_aec3_delay_ms(int(float(data["aec3_delay_ms"])))
         if "music_confirm_chunks" in data and self.continuous_listener and self.continuous_listener.wake_spotter:
             self.continuous_listener.wake_spotter.music_confirm_chunks = max(1, min(5, int(float(data["music_confirm_chunks"]))))
         if "music_min_conf" in data and self.continuous_listener and self.continuous_listener.wake_spotter:

@@ -11,10 +11,13 @@ not yet installed on the host.
 from __future__ import annotations
 
 import array
+import collections
 import ctypes
 import logging
 import math
 import os
+import subprocess
+import threading
 import time
 
 log = logging.getLogger("pocobox-voice.aec3")
@@ -388,6 +391,422 @@ class SqueezeliteVisClient:
         self.is_playing = False
         self._fifo.clear()
         self._resampler.reset()
+
+
+def _pulse_env() -> dict[str, str]:
+    env = os.environ.copy()
+    env.setdefault("XDG_RUNTIME_DIR", "/run/user/10000")
+    env.setdefault("PULSE_SERVER", "unix:/run/user/10000/pulse/native")
+    return env
+
+
+def parse_active_monitor_source(sinks_output: str, default_sink: str = "") -> str | None:
+    """Pick the PulseAudio playback sink monitor to tap as AEC3 reference.
+
+    `pactl list short sinks` columns: index, name, driver, sample spec, state.
+    Prefers a RUNNING sink (e.g. USB DAC during kiosk YouTube playback), then the
+    configured default sink, then the first available sink.
+    """
+    sinks: list[tuple[str, str]] = []
+    for line in (sinks_output or "").splitlines():
+        parts = line.strip().split("\t")
+        if len(parts) < 2 or not parts[1] or parts[1].endswith(".monitor"):
+            continue
+        state = parts[4].strip().upper() if len(parts) >= 5 else ""
+        sinks.append((parts[1], state))
+    if not sinks:
+        return None
+    default_sink = (default_sink or "").strip()
+    running = [name for name, state in sinks if state == "RUNNING"]
+    if default_sink and default_sink in running:
+        return f"{default_sink}.monitor"
+    if running:
+        return f"{running[0]}.monitor"
+    if default_sink and any(name == default_sink for name, _ in sinks):
+        return f"{default_sink}.monitor"
+    return f"{sinks[0][0]}.monitor"
+
+
+class PulseMonitorReferenceClient:
+    """Streaming AEC3 render reference tapped from the active PulseAudio sink monitor.
+
+    Squeezelite's VISEXPORT only carries LMS/Squeezelite audio. Browser/kiosk YouTube
+    playback outputs through PulseAudio, so this client spawns `parecord` on the
+    active playback sink's `.monitor` source, converts it to 16kHz stereo PCM, and
+    serves the same `pull_16k_stereo(num_frames)` contract as `SqueezeliteVisClient`.
+    """
+
+    def __init__(
+        self,
+        target_rate: int = AEC3_SAMPLE_RATE,
+        source_name: str | None = None,
+        max_fifo_ms: int = 240,
+        latency_msec: int = 30,
+        _popen=None,
+        _run=None,
+    ) -> None:
+        self.target_rate = target_rate
+        raw_source = (
+            source_name
+            if source_name is not None
+            else os.environ.get("VOICE_PULSE_MONITOR_SOURCE", "").strip()
+        )
+        if raw_source and not raw_source.endswith(".monitor"):
+            raw_source = f"{raw_source}.monitor"
+        self.source_name = raw_source or None
+        self.max_fifo_bytes = (target_rate * max_fifo_ms // 1000) * 4
+        self.latency_msec = latency_msec
+        self._popen = _popen or subprocess.Popen
+        self._run = _run or subprocess.run
+        self._proc = None
+        self._thread: threading.Thread | None = None
+        self._stop_event = threading.Event()
+        self._lock = threading.Lock()
+        self._fifo = bytearray()
+        self._last_source_check = 0.0
+        self.active = False
+        self.source = ""
+        self.fifo_underruns = 0
+        self.zero_padding_frames = 0
+        self.fifo_overflow_frames = 0
+        self.restarts = 0
+
+    def _detect_source(self) -> str | None:
+        if self.source_name:
+            return self.source_name
+        env = _pulse_env()
+        try:
+            res = self._run(
+                ["pactl", "list", "short", "sinks"],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+                env=env,
+                check=False,
+            )
+            if res.returncode != 0:
+                return None
+            default_sink = ""
+            try:
+                dres = self._run(
+                    ["pactl", "get-default-sink"],
+                    capture_output=True,
+                    text=True,
+                    timeout=1.0,
+                    env=env,
+                    check=False,
+                )
+                if dres.returncode == 0:
+                    default_sink = (dres.stdout or "").strip()
+            except Exception:
+                pass
+            return parse_active_monitor_source(res.stdout or "", default_sink)
+        except Exception:
+            return None
+
+    def _start(self, source: str) -> bool:
+        self.stop()
+        cmd = [
+            "parecord",
+            "--raw",
+            "--format=s16le",
+            f"--rate={self.target_rate}",
+            "--channels=2",
+            f"--latency-msec={self.latency_msec}",
+            "--device",
+            source,
+        ]
+        try:
+            proc = self._popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=_pulse_env())
+        except Exception as exc:
+            log.debug("Pulse monitor reference start failed (%s): %s", source, exc)
+            self.active = False
+            return False
+        self._proc = proc
+        self.source = source
+        self.active = True
+        self._stop_event = threading.Event()
+        thread = threading.Thread(
+            target=self._reader_loop,
+            args=(proc, self._stop_event),
+            daemon=True,
+            name="pulse-monitor-ref",
+        )
+        self._thread = thread
+        thread.start()
+        self.restarts += 1
+        log.info("Attached PulseAudio sink monitor %s for AEC3 reference", source)
+        return True
+
+    def _reader_loop(self, proc, stop_event: threading.Event) -> None:
+        stream = getattr(proc, "stdout", None)
+        if stream is None:
+            return
+        read_bytes = (self.target_rate * 20 // 1000) * 4  # 20ms stereo s16le
+        try:
+            while not stop_event.is_set():
+                data = stream.read(read_bytes)
+                if not data:
+                    break
+                if len(data) % 4:
+                    data = data[: len(data) - (len(data) % 4)]
+                if not data:
+                    continue
+                with self._lock:
+                    self._fifo.extend(data)
+                    if len(self._fifo) > self.max_fifo_bytes:
+                        excess = len(self._fifo) - self.max_fifo_bytes
+                        excess -= excess % 4
+                        if excess > 0:
+                            self.fifo_overflow_frames += excess // 4
+                            del self._fifo[:excess]
+        except Exception:
+            pass
+
+    def stop(self) -> None:
+        proc = self._proc
+        self._proc = None
+        if proc is not None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=1.0)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        self._stop_event.set()
+        thread = self._thread
+        self._thread = None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=0.5)
+        self.active = False
+        self.source = ""
+        with self._lock:
+            self._fifo.clear()
+
+    def close(self) -> None:
+        self.stop()
+
+    def pull_16k_stereo(self, num_frames: int) -> bytes | None:
+        """Return num_frames of 16kHz stereo s16le monitor reference, or None if unavailable."""
+        if not self.active:
+            now = time.monotonic()
+            if now - self._last_source_check < 2.0:
+                return None
+            self._last_source_check = now
+            source = self._detect_source()
+            if not source or not self._start(source):
+                return None
+        proc = self._proc
+        if proc is not None:
+            try:
+                if proc.poll() is not None:
+                    self.stop()
+                    return None
+            except Exception:
+                pass
+        need_bytes = num_frames * 4
+        with self._lock:
+            if len(self._fifo) >= need_bytes:
+                out = bytes(self._fifo[:need_bytes])
+                del self._fifo[:need_bytes]
+                return out
+            if len(self._fifo) > 0:
+                out = bytes(self._fifo) + b"\x00" * (need_bytes - len(self._fifo))
+                self.zero_padding_frames += num_frames - len(self._fifo) // 4
+                self.fifo_underruns += 1
+                self._fifo.clear()
+                return out
+        self.fifo_underruns += 1
+        self.zero_padding_frames += num_frames
+        return b"\x00" * need_bytes
+
+    def status_dict(self) -> dict[str, object]:
+        return {
+            "active": self.active,
+            "source": self.source,
+            "fifo_underruns": self.fifo_underruns,
+            "zero_padding_frames": self.zero_padding_frames,
+            "fifo_overflow_frames": self.fifo_overflow_frames,
+            "restarts": self.restarts,
+        }
+
+
+class AdaptiveDelayEstimator:
+    """Estimate render->capture acoustic/system delay from 10ms energy envelopes.
+
+    Works across playback paths (Squeezelite VISEXPORT, PulseAudio sink monitor,
+    different speakers/DACs) without manual per-device tuning. Delay estimates are
+    tracked per reference source so switching between LMS and kiosk YouTube keeps
+    each path's calibrated delay.
+    """
+
+    def __init__(
+        self,
+        sample_rate: int = AEC3_SAMPLE_RATE,
+        frame_ms: int = 10,
+        history_sec: float = 2.0,
+        max_delay_ms: int = 500,
+        min_confidence: float = 0.50,
+        min_prominence: float = 0.08,
+        update_interval_sec: float = 0.5,
+        default_delay_ms: int = 150,
+        snap_tolerance_ms: int = 30,
+    ) -> None:
+        self.sample_rate = sample_rate
+        self.frame_ms = frame_ms
+        self.frame_samples = sample_rate * frame_ms // 1000
+        self.history_frames = max(10, int(history_sec * 1000 // frame_ms))
+        self.max_lag_frames = max(1, int(max_delay_ms // frame_ms))
+        self.min_confidence = min_confidence
+        self.min_prominence = min_prominence
+        self.update_interval_sec = update_interval_sec
+        self.default_delay_ms = max(0, min(500, int(default_delay_ms)))
+        self.snap_tolerance_ms = snap_tolerance_ms
+        self._cap: collections.deque[float] = collections.deque(maxlen=self.history_frames)
+        self._ren: collections.deque[float] = collections.deque(maxlen=self.history_frames)
+        self._estimates: collections.deque[int] = collections.deque(maxlen=5)
+        self._last_update = 0.0
+        self.current_source = "default"
+        self.current_delay_ms = self.default_delay_ms
+        self.source_delays: dict[str, int] = {}
+        self.last_confidence = 0.0
+        self.last_prominence = 0.0
+
+    def set_source(self, source: str) -> None:
+        source = (source or "default").strip() or "default"
+        if source == self.current_source:
+            return
+        self.current_source = source
+        self.current_delay_ms = self.source_delays.get(source, self.default_delay_ms)
+        self._cap.clear()
+        self._ren.clear()
+        self._estimates.clear()
+        self._last_update = 0.0
+        self.last_confidence = 0.0
+        self.last_prominence = 0.0
+
+    def set_manual_delay(self, delay_ms: int) -> None:
+        value = max(0, min(500, int(delay_ms)))
+        self.current_delay_ms = value
+        self.source_delays[self.current_source] = value
+        self._estimates.clear()
+
+    def _append_rms(self, target: collections.deque[float], pcm: bytes, channels: int) -> None:
+        frame_bytes = self.frame_samples * channels * 2
+        if frame_bytes <= 0 or len(pcm) < frame_bytes:
+            return
+        for offset in range(0, len(pcm) - frame_bytes + 1, frame_bytes):
+            samples = array.array("h")
+            samples.frombytes(pcm[offset : offset + frame_bytes])
+            n = len(samples)
+            if n == 0:
+                continue
+            total = 0.0
+            for s in samples:
+                total += float(s) * float(s)
+            target.append(math.sqrt(total / n))
+
+    def feed(
+        self,
+        capture_pcm16: bytes,
+        render_stereo16: bytes,
+        now: float,
+        source: str = "default",
+    ) -> int | None:
+        """Append one chunk and return updated delay (ms) when a confident new value is available."""
+        self.set_source(source)
+        self._append_rms(self._cap, capture_pcm16, channels=1)
+        self._append_rms(self._ren, render_stereo16, channels=2)
+        if now - self._last_update < self.update_interval_sec:
+            return None
+        if len(self._cap) < 40 or len(self._ren) < 40:
+            return None
+        self._last_update = now
+        est_ms = self._estimate_lag_ms()
+        if est_ms is None:
+            return None
+        self._estimates.append(est_ms)
+        if len(self._estimates) >= 3:
+            ordered = sorted(self._estimates)
+            median = ordered[len(ordered) // 2]
+            if ordered[-1] - ordered[0] <= self.snap_tolerance_ms:
+                candidate = median
+            else:
+                candidate = int(round(self.current_delay_ms * 0.7 + median * 0.3))
+        else:
+            candidate = int(round(self.current_delay_ms * 0.7 + est_ms * 0.3))
+        candidate = max(0, min(self.max_lag_frames * self.frame_ms, candidate))
+        if candidate == self.current_delay_ms:
+            return None
+        self.current_delay_ms = candidate
+        self.source_delays[self.current_source] = candidate
+        return candidate
+
+    def _estimate_lag_ms(self) -> int | None:
+        window = min(len(self._cap), len(self._ren), self.history_frames)
+        if window < 40:
+            return None
+        cap = list(self._cap)[-window:]
+        ren = list(self._ren)[-window:]
+        max_lag = min(self.max_lag_frames, window - 30)
+        if max_lag < 0:
+            return None
+
+        corrs: list[tuple[int, float]] = []
+        best_lag = 0
+        best_corr = -2.0
+        for lag in range(0, max_lag + 1):
+            n = window - lag
+            if n < 20:
+                break
+            xs = cap[lag:]
+            ys = ren[:n]
+            mx = sum(xs) / n
+            my = sum(ys) / n
+            num = 0.0
+            dx = 0.0
+            dy = 0.0
+            for x, y in zip(xs, ys):
+                a = x - mx
+                b = y - my
+                num += a * b
+                dx += a * a
+                dy += b * b
+            if dx <= 1e-6 or dy <= 1e-6:
+                corr = 0.0
+            else:
+                corr = num / math.sqrt(dx * dy)
+            corrs.append((lag, corr))
+            if corr > best_corr:
+                best_corr = corr
+                best_lag = lag
+
+        second_corr = -2.0
+        for lag, corr in corrs:
+            if abs(lag - best_lag) <= 2:
+                continue
+            if corr > second_corr:
+                second_corr = corr
+        prominence = best_corr - max(0.0, second_corr)
+        self.last_confidence = max(0.0, best_corr)
+        self.last_prominence = max(0.0, prominence)
+        if best_corr < self.min_confidence or prominence < self.min_prominence:
+            return None
+        return best_lag * self.frame_ms
+
+    def status_dict(self) -> dict[str, object]:
+        return {
+            "current_delay_ms": self.current_delay_ms,
+            "source": self.current_source,
+            "confidence": round(self.last_confidence, 2),
+            "prominence": round(self.last_prominence, 2),
+            "source_delays": dict(self.source_delays),
+        }
 
 
 class WebRTCAEC3Processor:

@@ -15,7 +15,12 @@ import time
 import urllib.request
 from typing import Any, Callable
 
-from .audio_aec import SqueezeliteVisClient, WebRTCAEC3Processor
+from .audio_aec import (
+    AdaptiveDelayEstimator,
+    PulseMonitorReferenceClient,
+    SqueezeliteVisClient,
+    WebRTCAEC3Processor,
+)
 from .audio_capture import CHUNK_BYTES, CHUNK_MS, SAMPLE_RATE, chunk_rms, pcm_to_wav_bytes
 from .local_http import create_local_session, open_local_url
 from .audio_dsp import (
@@ -297,6 +302,23 @@ class ContinuousVoiceListener:
 
         self.aec3 = WebRTCAEC3Processor(sample_rate=SAMPLE_RATE) if self.use_aec3 else None
         self.vis_client = SqueezeliteVisClient(target_rate=SAMPLE_RATE) if self.use_aec3 else None
+        self.pulse_ref = (
+            PulseMonitorReferenceClient(target_rate=SAMPLE_RATE)
+            if (self.use_aec3 and self.aec3 is not None and self.aec3.available)
+            else None
+        )
+        self.aec3_adaptive_delay = _env_bool("VOICE_AEC3_ADAPTIVE_DELAY", True)
+        self.aec3_delay_ms = max(
+            0,
+            min(500, int(os.environ.get("VOICE_AEC3_DELAY_MS", str(self.aec3.delay_ms if self.aec3 else 150)))),
+        )
+        self.delay_estimator = (
+            AdaptiveDelayEstimator(default_delay_ms=self.aec3_delay_ms)
+            if (self.aec3_adaptive_delay and self.aec3 is not None and self.aec3.available)
+            else None
+        )
+        if self.aec3 is not None and self.aec3.available:
+            self.aec3.set_delay_ms(self.aec3_delay_ms)
         self.wake_spotter = VoskWakeWordSpotter(sample_rate=SAMPLE_RATE)
         self.rolling_recorder = (
             RollingAudioRecorder() if _env_bool("VOICE_ROLLING_RECORDER", True) else None
@@ -338,6 +360,7 @@ class ContinuousVoiceListener:
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_music_check = 0.0
+        self._vis_was_playing = False
 
     @property
     def rnnoise_active(self) -> bool:
@@ -406,8 +429,19 @@ class ContinuousVoiceListener:
             self.local_wake_verifier.close()
         if self.vis_client is not None:
             self.vis_client.close()
+        if self.pulse_ref is not None:
+            self.pulse_ref.close()
         if self.aec3 is not None:
             self.aec3.close()
+
+    def set_aec3_delay_ms(self, delay_ms: int) -> None:
+        """Apply a manual AEC3 delay override while keeping adaptive estimation calibrated."""
+        value = max(0, min(500, int(delay_ms)))
+        self.aec3_delay_ms = value
+        if self.aec3 is not None:
+            self.aec3.set_delay_ms(value)
+        if self.delay_estimator is not None:
+            self.delay_estimator.set_manual_delay(value)
 
     def current_threshold(self) -> float:
         if self.music_playing:
@@ -488,9 +522,12 @@ class ContinuousVoiceListener:
             "aec3_enabled": self.aec3_available,
             "aec3_active": self.aec3_active,
             "aec3_reduction_db": round(self.aec3.echo_reduction_db, 1) if self.aec3 else 0.0,
+            "aec3_delay_ms": self.aec3.delay_ms if self.aec3 else self.aec3_delay_ms,
+            "aec3_adaptive_delay": self.delay_estimator.status_dict() if self.delay_estimator else None,
             "vis_connected": bool(self.vis_client and self.vis_client.connected),
             "vis_rate": self.vis_client.current_rate if self.vis_client else 0,
             "vis_reference": self.vis_client.reference_status() if self.vis_client else None,
+            "pulse_reference": self.pulse_ref.status_dict() if self.pulse_ref else None,
             "bandpass_enabled": self.wake_bandpass is not None,
             "bandpass_range": f"{int(self.bandpass_low_hz)}-{int(self.bandpass_high_hz)}Hz",
             "rms_fallback_during_music": self.rms_fallback_during_music,
@@ -512,8 +549,22 @@ class ContinuousVoiceListener:
 
     def _refresh_music_state(self, now: float) -> None:
         if self.vis_client is not None and self.vis_client.connected:
-            self.music_playing = self.vis_client.is_playing
+            if self.vis_client.is_playing:
+                self.music_playing = True
+                self._vis_was_playing = True
+                return
+            # Squeezelite is paused/stopped, but browser/kiosk YouTube playback uses
+            # PulseAudio and never appears in VISEXPORT. Honor app-level playback state.
+            force = self._vis_was_playing
+            self._vis_was_playing = False
+            if force or now - self._last_music_check >= 2.0:
+                self._last_music_check = now
+                try:
+                    self.music_playing = bool(self.is_music_playing_fn())
+                except Exception:
+                    pass
             return
+        self._vis_was_playing = False
         if now - self._last_music_check >= 2.0:
             self._last_music_check = now
             try:
@@ -583,13 +634,48 @@ class ContinuousVoiceListener:
             clean16 = self.decimator_wake.process_48k_to_16k(mono48)
             raw_parts.append(clean16)
 
-            # Decoupled WebRTC AEC3 using Squeezelite VISEXPORT shm reference (zero DAC impact)
-            ref_stereo = (
-                self.vis_client.pull_16k_stereo(SUBCHUNK_16K_FRAMES)
-                if self.vis_client is not None
-                else None
-            )
+            # Decoupled WebRTC AEC3 reference: Squeezelite VISEXPORT for LMS playback,
+            # or the active PulseAudio sink monitor for browser/kiosk YouTube playback.
+            ref_stereo = None
+            ref_source = ""
+            if self.vis_client is not None:
+                ref_stereo = self.vis_client.pull_16k_stereo(SUBCHUNK_16K_FRAMES)
+                if ref_stereo is not None:
+                    ref_source = "vis"
+            if ref_stereo is not None:
+                if self.pulse_ref is not None and self.pulse_ref.active:
+                    self.pulse_ref.stop()
+            elif (
+                self.music_playing
+                and self.pulse_ref is not None
+                and self.aec3 is not None
+                and self.aec3.available
+            ):
+                ref_stereo = self.pulse_ref.pull_16k_stereo(SUBCHUNK_16K_FRAMES)
+                if ref_stereo is not None:
+                    ref_source = "pulse"
+            elif self.pulse_ref is not None and self.pulse_ref.active:
+                self.pulse_ref.stop()
+
             if self.aec3 is not None and self.aec3.available:
+                if (
+                    ref_stereo is not None
+                    and ref_source
+                    and self.delay_estimator is not None
+                ):
+                    updated_delay = self.delay_estimator.feed(
+                        clean16, ref_stereo, time.monotonic(), ref_source
+                    )
+                    if updated_delay is not None:
+                        self.aec3.set_delay_ms(updated_delay)
+                        self.aec3_delay_ms = updated_delay
+                        log.info(
+                            "Adaptive AEC3 delay updated to %dms (source=%s conf=%.2f prominence=%.2f)",
+                            updated_delay,
+                            ref_source,
+                            self.delay_estimator.last_confidence,
+                            self.delay_estimator.last_prominence,
+                        )
                 aec16 = self.aec3.process_chunk(clean16, ref_stereo)
             else:
                 aec16 = clean16

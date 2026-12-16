@@ -18,9 +18,12 @@ sys.path.insert(0, str(REPO_ROOT / "services"))
 sys.path.insert(0, str(REPO_ROOT / "services" / "lms_client"))
 
 from voice_control.audio_aec import (  # noqa: E402
+    AdaptiveDelayEstimator,
+    PulseMonitorReferenceClient,
     SqueezeliteVisClient,
     StatefulStereoResampler,
     WebRTCAEC3Processor,
+    parse_active_monitor_source,
     resample_stereo_pcm,
 )
 from voice_control.audio_capture import chunk_rms, pcm_to_wav_bytes  # noqa: E402
@@ -861,6 +864,216 @@ class TestVoiceDSPAndDucking(unittest.TestCase):
         self.assertEqual(wake_calls[0][3], 500.0)
 
         verifier.close()
+
+    def test_parse_active_monitor_source_prefers_running_sink(self) -> None:
+        sinks = (
+            "0\talsa_output.platform-sound.Voice_Call__Speaker__sink\tmodule-alsa-card.c\ts16le 2ch 48000Hz\tIDLE\n"
+            "1\talsa_output.usb-DAC.analog-stereo\tmodule-alsa-card.c\ts16le 2ch 48000Hz\tRUNNING\n"
+        )
+        self.assertEqual(
+            parse_active_monitor_source(sinks, "alsa_output.platform-sound.Voice_Call__Speaker__sink"),
+            "alsa_output.usb-DAC.analog-stereo.monitor",
+        )
+        self.assertEqual(
+            parse_active_monitor_source(sinks, "alsa_output.usb-DAC.analog-stereo"),
+            "alsa_output.usb-DAC.analog-stereo.monitor",
+        )
+        idle = "0\talsa_output.speaker\tmodule-alsa-card.c\ts16le 2ch 48000Hz\tIDLE\n"
+        self.assertEqual(parse_active_monitor_source(idle, "alsa_output.speaker"), "alsa_output.speaker.monitor")
+        self.assertIsNone(parse_active_monitor_source(""))
+
+    def test_pulse_monitor_reference_fifo_and_underrun(self) -> None:
+        client = PulseMonitorReferenceClient(target_rate=16000, source_name="alsa_output.usb-DAC")
+        self.assertEqual(client.source_name, "alsa_output.usb-DAC.monitor")
+        with mock.patch.object(client, "_detect_source", return_value=None):
+            self.assertIsNone(client.pull_16k_stereo(160))
+        client.active = True
+        client._fifo.extend(b"\x01\x00\x02\x00" * 160)
+        out = client.pull_16k_stereo(160)
+        self.assertEqual(len(out), 640)
+        self.assertEqual(out[:4], b"\x01\x00\x02\x00")
+        self.assertEqual(client.fifo_underruns, 0)
+        padded = client.pull_16k_stereo(160)
+        self.assertEqual(padded, b"\x00" * 640)
+        self.assertEqual(client.fifo_underruns, 1)
+        self.assertEqual(client.zero_padding_frames, 160)
+
+    def test_pulse_monitor_start_builds_parecord_command(self) -> None:
+        fake_proc = mock.MagicMock()
+        fake_proc.stdout.read.return_value = b""
+        calls: list[list[str]] = []
+
+        def fake_popen(cmd, **kwargs):
+            calls.append(cmd)
+            return fake_proc
+
+        client = PulseMonitorReferenceClient(target_rate=16000, source_name="sink.monitor", _popen=fake_popen)
+        self.assertTrue(client._start("sink.monitor"))
+        cmd = calls[0]
+        self.assertEqual(cmd[0], "parecord")
+        self.assertIn("--rate=16000", cmd)
+        self.assertIn("--channels=2", cmd)
+        self.assertEqual(cmd[cmd.index("--device") + 1], "sink.monitor")
+        client.stop()
+
+    def test_adaptive_delay_estimator_tracks_sources_independently(self) -> None:
+        import random
+
+        rng = random.Random(7)
+        amps = [rng.randint(300, 8000) for _ in range(320)]
+
+        def make_chunk(chunk_idx: int, delay_frames: int, channels: int) -> bytes:
+            out: list[int] = []
+            for j in range(2):
+                idx = chunk_idx * 2 + j - delay_frames
+                a = amps[idx % len(amps)] if idx >= 0 else 0
+                out.extend([a] * (160 * channels))
+            return struct.pack(f"<{len(out)}h", *out)
+
+        est = AdaptiveDelayEstimator(default_delay_ms=150)
+        for ci in range(100):
+            est.feed(make_chunk(ci, 12, 1), make_chunk(ci, 0, 2), ci * 0.02, "vis")
+        self.assertAlmostEqual(est.current_delay_ms, 120, delta=10)
+        self.assertEqual(est.source_delays.get("vis"), est.current_delay_ms)
+
+        est.set_source("pulse")
+        self.assertEqual(est.current_delay_ms, 150)
+        for ci in range(100):
+            est.feed(make_chunk(ci, 6, 1), make_chunk(ci, 0, 2), ci * 0.02, "pulse")
+        self.assertAlmostEqual(est.current_delay_ms, 60, delta=10)
+        self.assertAlmostEqual(est.source_delays["vis"], 120, delta=10)
+        self.assertAlmostEqual(est.source_delays["pulse"], 60, delta=10)
+
+        est.set_source("vis")
+        self.assertAlmostEqual(est.current_delay_ms, est.source_delays["vis"], delta=0)
+        est.set_manual_delay(180)
+        self.assertEqual(est.current_delay_ms, 180)
+
+        # Silent render yields no confident estimate
+        silent = AdaptiveDelayEstimator(default_delay_ms=150)
+        silence = b"\x00" * 1280
+        cap = struct.pack("<" + "h" * 320, *([2000] * 320))
+        for ci in range(60):
+            silent.feed(cap, silence, ci * 0.02, "vis")
+        self.assertEqual(silent.current_delay_ms, 150)
+
+    def test_refresh_music_state_honors_youtube_browser_playback(self) -> None:
+        with mock.patch.dict(os.environ, {"VOICE_WAKE_ENGINE": "off", "VOICE_USE_AEC3": "0", "VOICE_USE_RNNOISE": "0"}):
+            listener = ContinuousVoiceListener(on_utterance=lambda b: None, is_music_playing_fn=lambda: True)
+
+        class _FakeVis:
+            connected = True
+            is_playing = False
+
+        listener.vis_client = _FakeVis()  # type: ignore[assignment]
+        listener._refresh_music_state(100.0)
+        self.assertTrue(listener.music_playing)
+
+        # Squeezelite playing takes precedence over app-level callback
+        listener.is_music_playing_fn = lambda: False
+        listener.vis_client.is_playing = True
+        listener._refresh_music_state(101.0)
+        self.assertTrue(listener.music_playing)
+
+        # Transition playing -> paused re-checks immediately
+        listener.vis_client.is_playing = False
+        listener._refresh_music_state(101.1)
+        self.assertFalse(listener.music_playing)
+
+    def test_chunk_uses_pulse_monitor_reference_when_vis_not_playing(self) -> None:
+        with mock.patch.dict(os.environ, {
+            "VOICE_STT_USE_RAW_BANDPASS": "1",
+            "VOICE_USE_AEC3": "1",
+            "VOICE_USE_RNNOISE": "0",
+            "VOICE_LOCAL_STT_WAKE": "0",
+            "VOICE_AEC3_ADAPTIVE_DELAY": "0",
+        }):
+            listener = ContinuousVoiceListener(on_utterance=lambda b: None)
+
+        class _FakeAec:
+            available = True
+            active = True
+            echo_reduction_db = 0.0
+            delay_ms = 150
+
+            def __init__(self) -> None:
+                self.refs: list[bytes | None] = []
+                self.delays: list[int] = []
+
+            def set_delay_ms(self, value: int) -> None:
+                self.delay_ms = value
+                self.delays.append(value)
+
+            def process_chunk(self, cap: bytes, ref: bytes | None) -> bytes:
+                self.refs.append(ref)
+                return cap
+
+            def close(self) -> None:
+                pass
+
+        class _FakeVis:
+            connected = True
+            is_playing = False
+
+            def pull_16k_stereo(self, n: int) -> bytes | None:
+                return None
+
+            def close(self) -> None:
+                pass
+
+        class _FakePulse:
+            active = True
+
+            def __init__(self) -> None:
+                self.pulls = 0
+                self.stop_calls = 0
+
+            def pull_16k_stereo(self, n: int) -> bytes:
+                self.pulls += 1
+                return b"\x01\x00\x02\x00" * n
+
+            def stop(self) -> None:
+                self.active = False
+                self.stop_calls += 1
+
+            def close(self) -> None:
+                pass
+
+            def status_dict(self) -> dict:
+                return {"active": self.active}
+
+        fake_aec = _FakeAec()
+        fake_pulse = _FakePulse()
+        listener.aec3 = fake_aec  # type: ignore[assignment]
+        listener.vis_client = _FakeVis()  # type: ignore[assignment]
+        listener.pulse_ref = fake_pulse  # type: ignore[assignment]
+        listener.music_playing = True
+        listener.delay_estimator = None
+
+        subchunk = struct.pack("<" + "hh" * 960, *([2000, 2000] * 960))
+        mock_proc = mock.MagicMock()
+        mock_proc.stdout.read.side_effect = [subchunk] * 5 + [b""]
+        listener._read_clean_16k_chunk(mock_proc)
+        self.assertEqual(fake_pulse.pulls, 5)
+        self.assertEqual(len(fake_aec.refs), 5)
+        self.assertTrue(all(r is not None and len(r) == 1280 for r in fake_aec.refs))
+
+        # VISEXPORT playing takes priority and stops the Pulse monitor capture
+        class _FakeVisPlaying(_FakeVis):
+            is_playing = True
+
+            def pull_16k_stereo(self, n: int) -> bytes:
+                return b"\x03\x00\x04\x00" * n
+
+        listener.vis_client = _FakeVisPlaying()  # type: ignore[assignment]
+        fake_pulse.active = True
+        mock_proc2 = mock.MagicMock()
+        mock_proc2.stdout.read.side_effect = [subchunk] * 5 + [b""]
+        listener._read_clean_16k_chunk(mock_proc2)
+        self.assertEqual(fake_pulse.pulls, 5)
+        self.assertGreaterEqual(fake_pulse.stop_calls, 1)
+        self.assertEqual(fake_aec.refs[-1][:4], b"\x03\x00\x04\x00")
+        listener.stop()
 
     def test_stt_path_bypasses_aec3_with_raw_bandpass(self) -> None:
         with mock.patch.dict(os.environ, {
