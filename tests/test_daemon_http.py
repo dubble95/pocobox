@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -219,6 +220,43 @@ class TestSecurityHeaders(unittest.TestCase):
         hdrs = dict(headers)
         self.assertEqual(hdrs["X-Content-Type-Options"], "nosniff")
         self.assertNotIn("Content-Security-Policy", hdrs)
+
+
+class TestPrivateAudioEndpoints(unittest.TestCase):
+    def _handler(self, client_ip: str):
+        controller = MagicMock()
+        handler_cls = make_handler(controller)
+        handler = handler_cls.__new__(handler_cls)
+        handler.client_address = (client_ip, 12345)
+        sent_json = []
+        sent_bytes = []
+        handler._send_json = lambda code, payload: sent_json.append((code, payload))
+        handler._send_bytes = lambda code, data, content_type: sent_bytes.append((code, data, content_type))
+        return handler, controller, sent_json, sent_bytes
+
+    def test_non_loopback_clients_cannot_download_private_audio(self):
+        for path in (
+            "/debug/audio_history/recent.wav?seconds=1&channel=clean",
+            "/telemetry/command_clip?file=command.wav",
+            "/telemetry/wake_clip?file=wake.wav&label=pending",
+        ):
+            with self.subTest(path=path):
+                handler, controller, sent_json, sent_bytes = self._handler("192.0.2.10")
+                handler.path = path
+                handler.do_GET()
+                self.assertEqual(sent_json, [(403, {"ok": False, "error": "Private audio is available only from localhost"})])
+                self.assertEqual(sent_bytes, [])
+                controller.rolling_recorder.get_recent_wav.assert_not_called()
+
+    def test_loopback_client_can_download_command_clip(self):
+        with tempfile.TemporaryDirectory() as td:
+            handler, controller, sent_json, sent_bytes = self._handler("127.0.0.1")
+            controller.telemetry.command_clips_dir = Path(td)
+            Path(td, "command.wav").write_bytes(b"test-wav")
+            handler.path = "/telemetry/command_clip?file=command.wav"
+            handler.do_GET()
+            self.assertEqual(sent_json, [])
+            self.assertEqual(sent_bytes, [(200, b"test-wav", "audio/wav")])
 
 
 if __name__ == "__main__":

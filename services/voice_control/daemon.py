@@ -110,6 +110,11 @@ AUDIO_STATE_FILE = Path("/etc/pocobox/audio-state.json")
 DUCK_WATCHDOG_TIMEOUT_SEC = 20.0
 DUCK_TTS_WATCHDOG_BASE_SEC = 6.0
 DUCK_TTS_WATCHDOG_PER_CHAR_SEC = 0.25
+PRIVATE_AUDIO_ENDPOINTS = frozenset({
+    "/debug/audio_history/recent.wav",
+    "/telemetry/command_clip",
+    "/telemetry/wake_clip",
+})
 
 
 def _speech_watchdog_timeout(text: str) -> float:
@@ -3070,6 +3075,9 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
 
         def do_GET(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0]
+            if path in PRIVATE_AUDIO_ENDPOINTS and self.client_address[0] not in ("127.0.0.1", "::1"):
+                self._send_json(403, {"ok": False, "error": "Private audio is available only from localhost"})
+                return
             if path in ("/health", "/status"):
                 self._send_json(200, controller.health())
                 return
