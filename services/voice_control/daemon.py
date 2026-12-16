@@ -112,6 +112,7 @@ DUCK_TTS_WATCHDOG_BASE_SEC = 6.0
 DUCK_TTS_WATCHDOG_PER_CHAR_SEC = 0.25
 PRIVATE_AUDIO_ENDPOINTS = frozenset({
     "/debug/audio_history/recent.wav",
+    "/debug/audio_history/replay",
     "/telemetry/command_clip",
     "/telemetry/wake_clip",
 })
@@ -3312,7 +3313,6 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
                 self.send_header("Content-Type", "audio/wav")
                 self.send_header("Content-Length", str(len(wav_data)))
                 self.send_header("Content-Disposition", 'inline; filename="pocobox_recent_audio.wav"')
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(wav_data)
                 return
@@ -3334,6 +3334,9 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
             body = self.rfile.read(length) if length > 0 else b""
             path = self.path.split("?", 1)[0]
             query = self.path.partition("?")[2]
+            if path in PRIVATE_AUDIO_ENDPOINTS and self.client_address[0] not in ("127.0.0.1", "::1"):
+                self._send_json(403, {"ok": False, "error": "Private audio is available only from localhost"})
+                return
 
             if path == "/dashboard/config":
                 try:

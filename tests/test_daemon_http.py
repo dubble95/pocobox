@@ -258,6 +258,42 @@ class TestPrivateAudioEndpoints(unittest.TestCase):
             self.assertEqual(sent_json, [])
             self.assertEqual(sent_bytes, [(200, b"test-wav", "audio/wav")])
 
+    def test_loopback_recent_wav_has_no_wildcard_cors(self):
+        handler, controller, sent_json, _ = self._handler("127.0.0.1")
+        controller.rolling_recorder.get_recent_wav.return_value = b"test-wav"
+        headers = []
+        statuses = []
+        handler.path = "/debug/audio_history/recent.wav?seconds=1&channel=clean"
+        handler.send_response = statuses.append
+        handler.send_header = lambda key, value: headers.append((key, value))
+        handler.end_headers = lambda: None
+        handler.wfile = io.BytesIO()
+        handler.do_GET()
+        self.assertEqual(statuses, [200])
+        self.assertEqual(handler.wfile.getvalue(), b"test-wav")
+        self.assertNotIn("Access-Control-Allow-Origin", dict(headers))
+        self.assertEqual(sent_json, [])
+
+    def test_non_loopback_client_cannot_replay_audio_history(self):
+        handler, controller, sent_json, _ = self._handler("192.0.2.10")
+        handler.path = "/debug/audio_history/replay"
+        handler.headers = {"Content-Length": "0"}
+        handler.rfile = io.BytesIO()
+        handler.do_POST()
+        self.assertEqual(sent_json, [(403, {"ok": False, "error": "Private audio is available only from localhost"})])
+        controller.replay_audio_history.assert_not_called()
+
+    def test_loopback_client_can_replay_audio_history(self):
+        handler, controller, sent_json, _ = self._handler("127.0.0.1")
+        controller.replay_audio_history.return_value = {"ok": True, "replayed": True}
+        body = b'{"seconds": 1, "channel": "clean"}'
+        handler.path = "/debug/audio_history/replay"
+        handler.headers = {"Content-Length": str(len(body))}
+        handler.rfile = io.BytesIO(body)
+        handler.do_POST()
+        self.assertEqual(sent_json, [(200, {"ok": True, "replayed": True})])
+        controller.replay_audio_history.assert_called_once_with(seconds=1.0, channel="clean")
+
 
 if __name__ == "__main__":
     unittest.main()
