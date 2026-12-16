@@ -95,7 +95,7 @@ class FakeLMSClient(LMSClient):
         self.played_items: list[str] = []
         self.commands: list[tuple[str, list]] = []
 
-    def call(self, player_id: str, command: list) -> dict:
+    def call(self, player_id: str, command: list, timeout: float | None = None) -> dict:
         self.commands.append((player_id, command))
         if command[0] == "serverstatus":
             return {
@@ -970,7 +970,7 @@ class TestVoiceExecutorAndCloud(unittest.TestCase):
                 self.cur_idx = 0
                 self.calls: list[list] = []
 
-            def call(self, player_id: str, command: list) -> dict:
+            def call(self, player_id: str, command: list, timeout: float | None = None) -> dict:
                 self.calls.append(list(command))
                 if command[0] == "serverstatus":
                     return {"players_loop": [{"playerid": "02:70:6f:63:6f:01", "name": "pocobox", "connected": 1}]}

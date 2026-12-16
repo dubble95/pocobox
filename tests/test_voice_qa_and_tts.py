@@ -43,13 +43,16 @@ class _FakeLMS:
         self.volume = volume
         self.volume_history: list[int] = []
 
-    def resolve_player_id(self, name: str | None = None) -> str:
+    def resolve_player_id(self, name: str | None = None, timeout: float = 2.5, **kwargs) -> str:
         return "02:70:6f:63:6f:01"
 
-    def player_status(self, player_id: str) -> dict:
+    def find_player_id(self, name: str | None = None, timeout: float | None = None) -> str | None:
+        return "02:70:6f:63:6f:01"
+
+    def player_status(self, player_id: str, timeout: float | None = None) -> dict:
         return {"mode": self.mode, "mixer volume": self.volume}
 
-    def set_volume(self, player_id: str, value: int) -> dict:
+    def set_volume(self, player_id: str, value: int, timeout: float | None = None) -> dict:
         self.volume = int(value)
         self.volume_history.append(self.volume)
         return {"volume": self.volume}

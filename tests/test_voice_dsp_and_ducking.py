@@ -8,6 +8,7 @@ import math
 import os
 import struct
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -37,6 +38,7 @@ from voice_control.audio_dsp import (  # noqa: E402
 )
 from voice_control.continuous_listener import ContinuousVoiceListener  # noqa: E402
 from voice_control.daemon import VoiceController  # noqa: E402
+from lms_client import LMSClient  # noqa: E402
 from voice_control.intent_schema import IntentAction, VoiceIntent  # noqa: E402
 from voice_control.wakeword import VoskWakeWordSpotter  # noqa: E402
 
@@ -53,13 +55,16 @@ class _FakeLMS:
         self.volume = volume
         self.volume_history: list[int] = []
 
-    def resolve_player_id(self, name: str | None = None) -> str:
+    def resolve_player_id(self, name: str | None = None, timeout: float = 2.5, **kwargs) -> str:
         return "02:70:6f:63:6f:01"
 
-    def player_status(self, player_id: str) -> dict:
+    def find_player_id(self, name: str | None = None, timeout: float | None = None) -> str | None:
+        return "02:70:6f:63:6f:01"
+
+    def player_status(self, player_id: str, timeout: float | None = None) -> dict:
         return {"mode": self.mode, "mixer volume": self.volume}
 
-    def set_volume(self, player_id: str, value: int) -> dict:
+    def set_volume(self, player_id: str, value: int, timeout: float | None = None) -> dict:
         self.volume = int(value)
         self.volume_history.append(self.volume)
         return {"volume": self.volume}
@@ -198,6 +203,70 @@ class TestVoiceDSPAndDucking(unittest.TestCase):
             ctrl.dac_duck_enabled = False
             self.assertFalse(ctrl._begin_duck())
             self.assertEqual(fake_lms.volume, 100)
+
+    def test_find_player_id_is_single_shot_without_polling(self) -> None:
+        class _NoPlayersLMS(LMSClient):
+            def __init__(self) -> None:
+                super().__init__(host="127.0.0.1", port=9000)
+                self.rpc_calls = 0
+
+            def call(self, player_id: str, command: list, timeout: float | None = None) -> dict:
+                self.rpc_calls += 1
+                return {"players_loop": []}
+
+        lms = _NoPlayersLMS()
+        t0 = time.monotonic()
+        self.assertIsNone(lms.find_player_id("pocobox", timeout=0.2))
+        self.assertEqual(lms.rpc_calls, 1)
+        self.assertLess(time.monotonic() - t0, 0.2)
+
+        # resolve_player_id keeps its blocking poll-until-connected contract.
+        lms.rpc_calls = 0
+        with self.assertRaises(RuntimeError):
+            lms.resolve_player_id("pocobox", timeout=0.12, poll_interval=0.04)
+        self.assertGreaterEqual(lms.rpc_calls, 2)
+
+    def test_wake_duck_without_lms_player_returns_immediately(self) -> None:
+        with mock.patch.dict(os.environ, {"CONTINUOUS_LISTEN": "0", "VOICE_DUCK_ENABLED": "1", "VOICE_DUCK_VOLUME": "18", "ENABLE_CHIME": "0"}):
+            ctrl = VoiceController()
+        fake_lms = _FakeLMS(mode="play", volume=90)
+        fake_lms.find_player_id = lambda *a, **kw: None  # type: ignore[method-assign]
+        ctrl.lms = fake_lms  # type: ignore[assignment]
+
+        t0 = time.monotonic()
+        self.assertFalse(ctrl._begin_duck())
+        self.assertFalse(ctrl._is_music_playing())
+        self.assertLess(time.monotonic() - t0, 0.2)
+        self.assertIsNone(ctrl._duck_saved)
+        self.assertEqual(fake_lms.volume, 90)
+
+        # DAC safety restore must also skip quickly when no LMS player is connected.
+        with mock.patch.object(ctrl, "is_dac_mode", return_value=True):
+            t1 = time.monotonic()
+            ctrl._restore_duck()
+            self.assertLess(time.monotonic() - t1, 0.2)
+
+    def test_wake_chime_starts_before_ducking_side_effects(self) -> None:
+        with mock.patch.dict(os.environ, {"CONTINUOUS_LISTEN": "0", "VOICE_DUCK_ENABLED": "1", "ENABLE_CHIME": "1"}):
+            ctrl = VoiceController()
+        ctrl.enable_chime = True
+        chime_started = threading.Event()
+        observed: dict[str, bool] = {}
+
+        def _fake_chime(kind: str = "listen") -> None:
+            chime_started.set()
+
+        def _slow_duck() -> bool:
+            time.sleep(0.25)
+            observed["chime_during_duck"] = chime_started.is_set()
+            return False
+
+        with mock.patch.object(ctrl, "_play_chime", side_effect=_fake_chime), \
+             mock.patch.object(ctrl, "_begin_duck", side_effect=_slow_duck):
+            ctrl.handle_wake_detected("poco")
+
+        self.assertTrue(chime_started.is_set())
+        self.assertTrue(observed.get("chime_during_duck"))
 
     def test_dac_mode_volume_command_rejected_and_duck_restored_to_100(self) -> None:
         with mock.patch.dict(os.environ, {"CONTINUOUS_LISTEN": "0", "VOICE_DUCK_ENABLED": "1", "VOICE_DUCK_VOLUME": "18", "ENABLE_CHIME": "0"}):

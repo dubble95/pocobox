@@ -47,10 +47,13 @@ class _FakeLMS:
         self.paused_calls: list[int] = []
         self.play_calls: int = 0
 
-    def resolve_player_id(self, name: str | None = None) -> str:
+    def resolve_player_id(self, name: str | None = None, timeout: float = 2.5, **kwargs) -> str:
         return "02:70:6f:63:6f:01"
 
-    def player_status(self, player_id: str) -> dict:
+    def find_player_id(self, name: str | None = None, timeout: float | None = None) -> str | None:
+        return "02:70:6f:63:6f:01"
+
+    def player_status(self, player_id: str, timeout: float | None = None) -> dict:
         return {"mode": self.mode, "mixer volume": self.volume}
 
     def now_playing(self, player_id: str) -> dict:
@@ -69,7 +72,7 @@ class _FakeLMS:
         self.mode = "play"
         return {"mode": self.mode}
 
-    def set_volume(self, player_id: str, value: int) -> dict:
+    def set_volume(self, player_id: str, value: int, timeout: float | None = None) -> dict:
         self.volume = int(value)
         return {"volume": self.volume}
 

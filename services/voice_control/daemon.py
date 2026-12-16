@@ -110,6 +110,9 @@ AUDIO_STATE_FILE = Path("/etc/pocobox/audio-state.json")
 DUCK_WATCHDOG_TIMEOUT_SEC = 20.0
 DUCK_TTS_WATCHDOG_BASE_SEC = 6.0
 DUCK_TTS_WATCHDOG_PER_CHAR_SEC = 0.25
+# Latency-sensitive playback/status paths (wake ducking, music state polling)
+# must never wait for LMS to connect a player; keep local RPCs strictly bounded.
+LMS_FAST_RPC_TIMEOUT_SEC = 0.4
 PRIVATE_AUDIO_ENDPOINTS = frozenset({
     "/debug/audio_history/recent.wav",
     "/debug/audio_history/replay",
@@ -452,12 +455,22 @@ class VoiceController:
         finally:
             self._chime_playing = False
 
+    def _find_lms_player_fast(self) -> str | None:
+        """Non-blocking single-shot LMS player lookup for latency-sensitive paths."""
+        try:
+            return self.lms.find_player_id(self.player_name, timeout=LMS_FAST_RPC_TIMEOUT_SEC)
+        except Exception as exc:
+            log.debug("Fast LMS player lookup skipped: %s", exc)
+            return None
+
     def _is_music_playing(self) -> bool:
         if self.youtube.active and self.youtube.playing:
             return True
         try:
-            pid = self.lms.resolve_player_id(self.player_name)
-            st = self.lms.player_status(pid)
+            pid = self._find_lms_player_fast()
+            if not pid:
+                return False
+            st = self.lms.player_status(pid, timeout=LMS_FAST_RPC_TIMEOUT_SEC)
             return st.get("mode") == "play"
         except Exception:
             return False
@@ -519,8 +532,10 @@ class VoiceController:
                 self._start_duck_watchdog(timeout_sec=DUCK_WATCHDOG_TIMEOUT_SEC)
                 return True
             try:
-                pid = self.lms.resolve_player_id(self.player_name)
-                st = self.lms.player_status(pid)
+                pid = self._find_lms_player_fast()
+                if not pid:
+                    return False
+                st = self.lms.player_status(pid, timeout=LMS_FAST_RPC_TIMEOUT_SEC)
                 if st.get("mode") != "play":
                     return False
                 cur_vol = int(float(st.get("mixer volume", 0)))
@@ -530,7 +545,7 @@ class VoiceController:
                     else:
                         return False
                 self._duck_saved = (pid, cur_vol)
-                self.lms.set_volume(pid, self.duck_volume)
+                self.lms.set_volume(pid, self.duck_volume, timeout=LMS_FAST_RPC_TIMEOUT_SEC)
                 log.info("Auto-ducked LMS volume %d%% -> %d%%", cur_vol, self.duck_volume)
                 self._start_duck_watchdog(timeout_sec=DUCK_WATCHDOG_TIMEOUT_SEC)
                 return True
@@ -559,11 +574,13 @@ class VoiceController:
             # Safety recovery for DAC mode: if volume was left stuck at duck volume, force restore to 100%
             if in_dac and not skip_restore:
                 try:
-                    pid = self.lms.resolve_player_id(self.player_name)
-                    st = self.lms.player_status(pid)
+                    pid = self._find_lms_player_fast()
+                    if not pid:
+                        return
+                    st = self.lms.player_status(pid, timeout=LMS_FAST_RPC_TIMEOUT_SEC)
                     cur_vol = int(float(st.get("mixer volume", 0)))
                     if cur_vol <= (self.duck_volume + 5):
-                        self.lms.set_volume(pid, 100)
+                        self.lms.set_volume(pid, 100, timeout=LMS_FAST_RPC_TIMEOUT_SEC)
                         log.info("DAC mode safety recovery: restored stuck volume %d%% -> 100%%", cur_vol)
                 except Exception as exc:
                     log.debug("DAC mode stuck volume recovery skipped: %s", exc)
@@ -616,10 +633,11 @@ class VoiceController:
     def handle_wake_detected(self, phrase: str) -> None:
         """Fired immediately when local Vosk spots '포코야'/'헤이 포코'."""
         self._wake_display(12.0)
-        self._begin_duck()
+        # Play wake feedback before ducking so the chime is never delayed by LMS RPCs.
         if self.enable_chime:
             self._chime_playing = True
-        threading.Thread(target=self._play_chime, args=("listen",), daemon=True).start()
+            threading.Thread(target=self._play_chime, args=("listen",), daemon=True).start()
+        self._begin_duck()
         self.events.publish({
             "type": "transcript",
             "text": f"🎤 포코야! 명령을 말씀하세요... ({phrase})",

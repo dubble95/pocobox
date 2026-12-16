@@ -197,7 +197,7 @@ class LMSClient:
         self.url = f"http://{host}:{port}/jsonrpc.js"
         self.timeout = timeout
 
-    def call(self, player_id: str, command: list[Any]) -> dict[str, Any]:
+    def call(self, player_id: str, command: list[Any], *, timeout: float | None = None) -> dict[str, Any]:
         payload = json.dumps({
             "id": 1,
             "method": "slim.request",
@@ -209,37 +209,52 @@ class LMSClient:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
+        rpc_timeout = self.timeout if timeout is None else max(0.05, float(timeout))
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(req, timeout=rpc_timeout) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
         except urllib.error.URLError as exc:
             raise RuntimeError(f"LMS JSON-RPC error ({self.url}): {exc}") from exc
         return body.get("result", {})
 
-    def server_status(self) -> dict[str, Any]:
-        return self.call("", ["serverstatus", 0, 100])
+    def server_status(self, *, timeout: float | None = None) -> dict[str, Any]:
+        return self.call("", ["serverstatus", 0, 100], timeout=timeout)
 
-    def list_players(self) -> list[dict[str, Any]]:
-        status = self.server_status()
+    def list_players(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
+        status = self.server_status(timeout=timeout)
         return status.get("players_loop", [])
 
-    def resolve_player_id(self, preferred_name: str = "pocobox", timeout: float = 2.5) -> str:
+    def find_player_id(self, preferred_name: str = "pocobox", *, timeout: float | None = None) -> str | None:
+        """Single-shot lookup of a connected LMS player; returns None immediately if none is connected."""
+        players = self.list_players(timeout=timeout)
+        if not players:
+            return None
+        connected = [p for p in players if p.get("connected")] or players
+        for player in connected:
+            if player.get("name", "").lower() == preferred_name.lower():
+                return player.get("playerid") or None
+        return connected[0].get("playerid") or None
+
+    def resolve_player_id(
+        self,
+        preferred_name: str = "pocobox",
+        timeout: float = 2.5,
+        *,
+        poll_interval: float = 0.25,
+        rpc_timeout: float | None = None,
+    ) -> str:
         deadline = time.monotonic() + max(0.0, timeout)
         while True:
-            players = self.list_players()
-            if players:
-                connected = [p for p in players if p.get("connected")] or players
-                for player in connected:
-                    if player.get("name", "").lower() == preferred_name.lower():
-                        return player["playerid"]
-                return connected[0]["playerid"]
+            player_id = self.find_player_id(preferred_name, timeout=rpc_timeout)
+            if player_id:
+                return player_id
             if time.monotonic() >= deadline:
                 break
-            time.sleep(0.25)
+            time.sleep(poll_interval)
         raise RuntimeError(f"No LMS players connected (waited up to {timeout:.1f}s).")
 
-    def player_status(self, player_id: str) -> dict[str, Any]:
-        return self.call(player_id, ["status", "-", 1, "tags:aAlKdcu"])
+    def player_status(self, player_id: str, *, timeout: float | None = None) -> dict[str, Any]:
+        return self.call(player_id, ["status", "-", 1, "tags:aAlKdcu"], timeout=timeout)
 
     def now_playing(self, player_id: str) -> dict[str, Any]:
         st = self.player_status(player_id)
@@ -346,12 +361,12 @@ class LMSClient:
         except (TypeError, ValueError):
             return 0
 
-    def set_volume(self, player_id: str, value: str | int) -> dict[str, Any]:
+    def set_volume(self, player_id: str, value: str | int, *, timeout: float | None = None) -> dict[str, Any]:
         if isinstance(value, int):
             value = max(0, min(100, value))
         elif isinstance(value, str) and value.isdigit():
             value = max(0, min(100, int(value)))
-        return self.call(player_id, ["mixer", "volume", str(value)])
+        return self.call(player_id, ["mixer", "volume", str(value)], timeout=timeout)
 
     def adjust_volume(self, player_id: str, delta: int) -> dict[str, Any]:
         current = self.get_volume(player_id)
