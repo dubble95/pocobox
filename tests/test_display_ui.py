@@ -120,11 +120,11 @@ print(JSON.stringify({{halfway:halfway,ended:ended,unknown:unknown}}));
         self.assertEqual(result["ended"], {"time": "3:00 / 3:00 · 100%", "value": 180, "max": 180})
         self.assertEqual(result["unknown"], {"time": "0:12 / --:--", "value": 0, "max": 100})
 
-    def test_dashboard_slow_polling_pauses_only_while_hidden(self) -> None:
+    def test_dashboard_polling_pauses_only_while_hidden(self) -> None:
         if not os.path.exists(_JSC_PATH):
             self.skipTest("JavaScriptCore unavailable")
         js = _extract_script(DASHBOARD_HTML)
-        polling = js[js.index("  function pollSlow()"):]
+        polling = js[js.index("  function pollFast()"):]
         stubs = """
 var counts = {sse:0,metrics:0,telemetry:0,music:0,accuracy:0,verifier:0,learning:0};
 var document = {hidden:false,listener:null,addEventListener:function(name,fn){this.listener=fn;}};
@@ -145,9 +145,11 @@ function pollLearningEntries(){counts.learning++;}
             checker = f"""
 load({json.dumps(src_path)});
 var before = JSON.stringify(counts);
+intervals.find(function(x){{return x.ms === 200;}}).fn();
 intervals.find(function(x){{return x.ms === 10000;}}).fn();
 var duringVisible = JSON.stringify(counts);
 document.hidden = true;
+intervals.find(function(x){{return x.ms === 200;}}).fn();
 intervals.find(function(x){{return x.ms === 10000;}}).fn();
 var duringHidden = JSON.stringify(counts);
 document.hidden = false;
@@ -160,9 +162,9 @@ print(JSON.stringify({{before:JSON.parse(before),duringVisible:JSON.parse(during
         finally:
             os.unlink(src_path)
         self.assertEqual(result["before"], {"sse": 1, "metrics": 1, "telemetry": 1, "music": 1, "accuracy": 1, "verifier": 1, "learning": 1})
-        self.assertEqual(result["duringVisible"], {key: value + (1 if key not in ("sse", "metrics") else 0) for key, value in result["before"].items()})
+        self.assertEqual(result["duringVisible"], {key: value + (1 if key != "sse" else 0) for key, value in result["before"].items()})
         self.assertEqual(result["duringHidden"], result["duringVisible"])
-        self.assertEqual(result["afterVisible"], {key: value + (1 if key not in ("sse", "metrics") else 0) for key, value in result["duringHidden"].items()})
+        self.assertEqual(result["afterVisible"], {key: value + (1 if key != "sse" else 0) for key, value in result["duringHidden"].items()})
         self.assertEqual(result["intervals"], 2)
 
     def test_dashboard_title_includes_ui_version(self) -> None:

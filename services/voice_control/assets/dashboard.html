@@ -954,6 +954,11 @@
     }
   }
 
+  function pollFast() {
+    if (document.hidden) return;
+    pollMetrics();
+  }
+
   function pollSlow() {
     if (document.hidden) return;
     pollTelemetry();
@@ -964,12 +969,15 @@
   }
 
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) pollSlow();
+    if (!document.hidden) {
+      pollMetrics();
+      pollSlow();
+    }
   });
   connectSSE();
   pollMetrics();
   pollSlow();
-  setInterval(pollMetrics, 200);
+  setInterval(pollFast, 200);
   setInterval(pollSlow, 10000);
 </script>
 </body>
