@@ -1,0 +1,3 @@
+# CPython 3.12 Linux/aarch64 wheel currently verified on PocoBox.
+# Keep --require-hashes and --no-deps in the Dockerfile when updating this pin.
+numpy==2.5.5 --hash=sha256:a0750f2156d53446caca85663d0b65d67214e1664b9050454a731ea1418d176a

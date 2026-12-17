@@ -102,7 +102,9 @@ ssh pocobox 'sudo systemctl restart pocobox-voice.service'
 
 배포 스크립트는 설치 파일 교체나 서비스 재시작보다 먼저 실기기 Python 3.14로 staged Python 파일을 `compileall` 검사합니다. 구문 오류가 있으면 배포를 중단하며 기존 실행 서비스는 그대로 유지합니다.
 
-현재 실행 모델의 SHA-256은 `/srv/pocobox/stt/SHA256SUMS`에 기록되며, `cd /srv/pocobox && sha256sum -c stt/SHA256SUMS`로 수동 대조할 수 있습니다. `numpy`와 모든 전이 의존성의 exact pin·wheel hash가 아직 확보되지 않았으므로 pip hash-checking CI는 아직 활성화하지 않습니다.
+현재 실행 모델의 SHA-256은 `/srv/pocobox/stt/SHA256SUMS`에 기록되며, `cd /srv/pocobox && sha256sum -c stt/SHA256SUMS`로 수동 대조할 수 있습니다. STT 컨테이너는 검증된 `python:3.12-slim` manifest-list digest와 CPython 3.12 Linux/aarch64용 NumPy 2.5.5 wheel SHA-256을 고정하고, 호스트의 edge-tts 7.3.1 pure-Python wheel도 `--require-hashes`로 설치합니다. 호스트 NumPy는 별도 Alpine 패키지(`py3-numpy-2.4.6-r0`)이므로 이 pip lock에 포함하지 않습니다. sherpa-onnx와 edge-tts의 전이 의존성은 아직 모두 hash로 고정한 것은 아닙니다.
+
+**의존성 갱신 절차:** 보안 패치나 정기 검토 때만 `docker buildx imagetools inspect python:3.12-slim`와 PyPI 릴리스 JSON의 `urls[].digests.sha256`을 확인합니다. 임의의 최신 버전으로 올리지 말고, 새 base digest·정확한 wheel 버전/hash를 별도 커밋으로 변경한 뒤 컨테이너를 재빌드합니다. 갱신 전후 같은 WAV로 SenseVoice dry-run, 같은 한국어 문장으로 Supertonic 합성, STT/TTS p50·p95·RSS·`/health`를 비교하고 전체 오프라인 및 라이브 E2E를 통과해야 합니다. base digest는 보안 수정이 포함된 새 공식 digest로 검토·검증 후 교체하면 되므로, 갱신 절차를 생략하고 오래된 digest를 무기한 유지해서는 안 됩니다.
 
 ### 테스트 셋 구성 및 실행
 1. **전체 단위 테스트 + 84개 한국어/영어 혼합 음성명령 데이터셋 회귀 테스트**:

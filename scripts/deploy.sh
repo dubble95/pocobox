@@ -32,6 +32,7 @@ scp "${REPO_DIR}/infra/usb-dac/pocobox-dac-autoplay.service" "${HOST}:/tmp/pocob
 scp "${REPO_DIR}/infra/usb-dac/patch-usb-host-dtb.sh" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/usb-dac/restore-usb-peripheral-dtb.sh" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/voice/voice.env.example" "${HOST}:/tmp/pocobox-deploy/"
+scp "${REPO_DIR}/infra/voice/requirements.txt" "${HOST}:/tmp/pocobox-deploy/edge-tts-requirements.txt"
 scp "${REPO_DIR}/infra/voice/pocobox-voice.service" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/voice/pocobox-llama.service" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/voice/pocobox-voice.desktop" "${HOST}:/tmp/pocobox-deploy/"
@@ -71,6 +72,7 @@ UI_VERSION_PLACEHOLDER
 # restarting services. These checks only read the staged deployment inputs.
 python3 -m compileall -q -f "${SRC}"
 python3 -m json.tool "${SRC}/policies.json" >/dev/null
+python3 -m pip install --no-deps --require-hashes -r "${SRC}/edge-tts-requirements.txt"
 if command -v docker >/dev/null 2>&1; then
   docker compose -f "${SRC}/docker-compose.yml" config -q
   docker compose -f "${SRC}/stt/docker-compose.yml" config -q
@@ -84,6 +86,8 @@ install -m 0644 "${SRC}/docker-compose.yml" /srv/pocobox/lms/docker-compose.yml
 install -m 0644 "${SRC}/stt/Dockerfile" /srv/pocobox/stt/Dockerfile
 install -m 0644 "${SRC}/stt/docker-compose.yml" /srv/pocobox/stt/docker-compose.yml
 install -m 0644 "${SRC}/stt/SHA256SUMS" /srv/pocobox/stt/SHA256SUMS
+install -m 0644 "${SRC}/stt/requirements.txt" /srv/pocobox/stt/requirements.txt
+install -m 0644 "${SRC}/edge-tts-requirements.txt" /srv/pocobox/stt/edge-tts-requirements.txt
 install -m 0755 "${SRC}/stt/stt_server.py" /srv/pocobox/stt/stt_server.py
 install -m 0755 "${SRC}/build-squeezelite.sh" /srv/pocobox/bin/build-squeezelite.sh
 install -m 0644 "${SRC}/pocobox_aec3.cpp" /srv/pocobox/bin/pocobox_aec3.cpp
