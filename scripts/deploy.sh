@@ -39,6 +39,7 @@ scp "${REPO_DIR}/infra/voice/pocobox-voice.desktop" "${HOST}:/tmp/pocobox-deploy
 scp "${REPO_DIR}/infra/system/99-pocobox-no-powersave.conf" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/system/99-pocobox-nosuspend.conf" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/system/55_pocobox.nft" "${HOST}:/tmp/pocobox-deploy/"
+scp "${REPO_DIR}/infra/system/setup-tailscale.sh" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/system/99-pocobox-journald.conf" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/display/pocobox_cage_touch.c" "${HOST}:/tmp/pocobox-deploy/"
 scp "${REPO_DIR}/infra/display/build-cage-touch.sh" "${HOST}:/tmp/pocobox-deploy/"
@@ -100,6 +101,7 @@ install -m 0755 "${SRC}/pocobox-kiosk-start.sh" /srv/pocobox/bin/pocobox-kiosk-s
 install -m 0755 "${SRC}/pocobox-autorotate.py" /srv/pocobox/bin/pocobox-autorotate.py
 install -m 0755 "${SRC}/pocobox-backlight.py" /srv/pocobox/bin/pocobox-backlight.py
 install -m 0755 "${SRC}/restore-phosh-display.sh" /srv/pocobox/bin/restore-phosh-display.sh
+install -m 0755 "${SRC}/setup-tailscale.sh" /srv/pocobox/bin/setup-tailscale.sh
 install -m 0755 "${SRC}/lms_client.py" /srv/pocobox/bin/lms_client.py
 install -m 0755 "${SRC}/pocobox_dac_autoplay.py" /srv/pocobox/bin/pocobox_dac_autoplay.py
 install -m 0755 "${SRC}/run_wake_regression.py" /srv/pocobox/bin/run_wake_regression.py
@@ -291,6 +293,7 @@ systemctl disable --now pocobox-daily-quiz.timer pocobox-daily-quiz.service 2>/d
 rm -f /etc/systemd/system/pocobox-daily-quiz.timer /etc/systemd/system/pocobox-daily-quiz.service
 systemctl daemon-reload
 systemctl reset-failed pocobox-daily-quiz.timer pocobox-daily-quiz.service 2>/dev/null || true
+/srv/pocobox/bin/setup-tailscale.sh
 systemctl restart nftables 2>/dev/null || nft -f /etc/nftables.d/55_pocobox.nft 2>/dev/null || true
 systemctl reload NetworkManager 2>/dev/null || true
 systemctl enable --now pocobox-pulseaudio.service pocobox-squeezelite.service pocobox-dac-autoplay.service pocobox-voice.service pocobox-backlight.service pocobox-autorotate.service

@@ -47,6 +47,7 @@
 - Wi-Fi 절전 방지(`99-pocobox-no-powersave.conf`) 및 커널 자동 슬립 방지(`99-pocobox-nosuspend.conf`).
 - 스마트폰 기종의 경우 내장 배터리가 무정전 전원 장치(UPS) 역할을 수행하여 전원 케이블 분리나 이동 시에도 무중단 동작.
 - `nftables` 방화벽 자동 구성 및 장애 발생 시 systemd 자동 재기동 보장.
+- **Tailscale 기반 Muse 직접 연동**: LAN 밖의 Muse가 tailnet을 통해 기존 Voice API(`:8765/voice/text`)를 호출할 수 있으며, 배포 시 설치·자동 시작을 멱등 적용하고 브라우저 로그인만 사용자가 수행합니다.
 
 ---
 

@@ -21,7 +21,7 @@
 
 PulseAudio는 `pocobox-pulseaudio.service`만 데몬 수명을 관리합니다. `/etc/pulse/client.conf.d/99-pocobox-no-autospawn.conf`에서 클라이언트 autospawn을 끄므로, 데몬 크래시 직후 Firefox나 다른 클라이언트가 별도 PulseAudio를 띄워 systemd 재시작과 충돌하지 않습니다. 같은 drop-in의 `enable-shm = no`는 PulseAudio 17.0의 ALSA source 스레드와 pstream SHM export 간 memblock race(`pa_memexport_put()` assertion)를 우회하며, mic/speaker 데이터는 Unix 소켓으로 복사합니다. Squeezelite의 USB DAC direct ALSA 경로는 변경하지 않습니다.
 
-방화벽 규칙은 `/etc/nftables.d/55_pocobox.nft`에 등록되어 있어 `3483`, `8765`, `9000`, `9090` 포트가 재부팅 후에도 유지됩니다.
+방화벽 규칙은 `/etc/nftables.d/55_pocobox.nft`에 등록되어 있어 `3483`, `8765`, `9000`, `9090` 포트가 재부팅 후에도 유지됩니다. `tailscale0` 인터페이스도 기존 `8765/TCP` 허용 규칙을 그대로 사용하므로 LAN 접근을 바꾸지 않고 Muse의 tailnet Voice API 접근을 허용합니다.
 
 ---
 
@@ -90,6 +90,49 @@ ssh pocobox 'sudo systemctl restart pocobox-voice.service'
    curl -X POST --data-binary @tests/fixtures/audio/ko_iu_through_the_night.wav \
      -H "Content-Type: audio/wav" "http://pocobox.local:8765/voice/audio?dry_run=1"
    ```
+
+### 3.3 Muse를 위한 Tailscale 직접 연동
+
+Muse가 같은 LAN에 없어도 tailnet을 통해 `http://<pocobox-tailnet-address>:8765/voice/text`를 직접 호출하도록 Tailscale을 사용합니다. Voice API의 요청 형식과 동작은 LAN과 동일하며, 별도 인증 토큰은 추가하지 않습니다.
+
+```sh
+# 원클릭 배포에 설치·부팅 자동 시작이 포함되어 있습니다.
+./scripts/deploy.sh pocobox
+
+# 수동 설치/시작 (postmarketOS · Alpine)
+ssh pocobox 'sudo apk add --no-cache tailscale'
+ssh pocobox 'sudo systemctl enable --now tailscaled.service'
+
+# 최초 1회만 브라우저 로그인. 출력되는 URL에서 사용자가 직접 승인합니다.
+ssh pocobox 'sudo tailscale up --hostname=pocobox'
+
+# Muse에서 사용할 주소 확인
+ssh pocobox 'tailscale ip -4'
+```
+
+배포 스크립트는 이미 연결된 Tailscale 설정을 다시 초기화하지 않습니다. 미로그인 상태면 인증 URL만 출력하고 핵심 서비스 배포는 계속합니다. subnet router, exit node, Funnel은 설정하지 않습니다.
+
+Muse 연동 예시(`<pocobox-tailnet-address>`는 위에서 확인한 Tailscale IPv4 주소 또는 MagicDNS 이름으로 교체):
+
+```sh
+curl -sS -X POST 'http://<pocobox-tailnet-address>:8765/voice/text?dry_run=1' \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"다음 곡"}'
+```
+
+**ACL 권고**: tailnet 전체에 API를 열지 말고 Muse 기기(또는 Muse 전용 태그)에서 `pocobox:8765/TCP`로의 연결만 허용하세요. LMS·SSH 등 다른 포트는 Muse에 필요한 경우에만 별도로 허용합니다.
+
+**끄는 방법**:
+
+```sh
+# 일시적으로 tailnet 연결만 해제 (서비스 자동 시작은 유지)
+ssh pocobox 'sudo tailscale down'
+
+# Tailscale 서비스 자동 시작과 실행을 모두 중지 (패키지와 기존 LAN 접근은 유지)
+ssh pocobox 'sudo systemctl disable --now tailscaled.service'
+```
+
+이후 `deploy.sh`를 실행하면 Tailscale이 다시 활성화됩니다.
 
 ---
 
