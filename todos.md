@@ -2,7 +2,6 @@
 
 ## 2026-12-17 후속 실험
 
-- TODO-2026-12-17 (S02): LMS CLI 9090 LAN 노출 축소 검토. 저장소 클라이언트는 9000 JSON-RPC만 사용하지만 외부 CLI 사용자가 있을 수 있으므로 먼저 사용 여부를 확인한다. 사용자 승인 후에만 9090을 loopback으로 제한하고 LMS 9000·Squeezelite·TIDAL·dry-run을 검증한다. 승인 전에는 nftables와 Docker host networking을 변경하지 않는다.
 - TODO-2026-12-17 (T01): Google Cloud Chirp 3 스트리밍 TTS 가능성 평가. 한국어 첫 음성 지연·품질을 현행 Supertonic/edge-tts와 synthetic paired로 비교하되 과금·자격 증명·gRPC/musl 호환성과 외부 텍스트 전송 동의가 선행되어야 한다. 사용자 선택과 비용 승인 없이는 현행 로컬 우선·내장 스피커 경로를 변경하지 않는다. 출처: https://cloud.google.com/text-to-speech/docs/create-audio-text-streaming (2026-12-17 확인).
 
 ## 2026-12-15 후속 실험 (3차)
