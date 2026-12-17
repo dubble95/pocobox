@@ -651,6 +651,52 @@ class TestVoiceQAAndTTS(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             self.assertEqual(calls[0][2], "ko-KR-HyunsuMultilingualNeural")
 
+    def test_local_tts_long_text_streams_chunks_in_order(self) -> None:
+        from voice_control.tts import _trim_pcm_silence
+
+        text = "오늘 서울 날씨는 맑고 기온은 영상 3도입니다. 미세먼지 농도는 보통이고 바람은 약하게 붑니다."
+        synthesized: list[str] = []
+        played: list[bytes] = []
+
+        def fake_synth(chunk: str, lang: str, voice: str, rate_pct: int, pitch_hz: int) -> bytes:
+            synthesized.append(chunk)
+            # 10ms of non-silent PCM per chunk (480 bytes at 24kHz mono s16le)
+            return b"\x00\x20" * 120
+
+        def fake_play(pcm: bytes, sink: str | None = None, env: dict | None = None) -> tuple[bool, str | None]:
+            played.append(pcm)
+            return True, sink or "fake-sink"
+
+        with mock.patch("voice_control.tts.edge_tts_available", return_value=False), mock.patch(
+            "voice_control.tts.synthesize_pcm", side_effect=fake_synth
+        ), mock.patch("voice_control.tts.play_pcm", side_effect=fake_play), mock.patch(
+            "voice_control.tts.resolve_internal_speaker_sink", return_value="fake-sink"
+        ), mock.patch.dict(os.environ, {"TTS_LANG": "", "TTS_EN_VOICE": "", "QUIZ_EN_VOICE": ""}, clear=False):
+            ok = speak_text(text, voice="supertonic-ko", enabled=True)
+
+        self.assertTrue(ok)
+        self.assertGreaterEqual(len(synthesized), 2)
+        self.assertEqual(len(played), len(synthesized))
+        # Chunks preserve source order and cover the complete weather response.
+        self.assertEqual(" ".join(synthesized), text)
+        # Later chunks include a small inter-chunk gap; each decoded chunk remains playable.
+        for pcm in played:
+            self.assertTrue(pcm)
+            self.assertLessEqual(len(_trim_pcm_silence(pcm)), len(pcm))
+
+        # Short confirmations still take the single-request path.
+        synthesized.clear()
+        played.clear()
+        with mock.patch("voice_control.tts.edge_tts_available", return_value=False), mock.patch(
+            "voice_control.tts.synthesize_pcm", side_effect=fake_synth
+        ), mock.patch("voice_control.tts.play_pcm", side_effect=fake_play), mock.patch(
+            "voice_control.tts.resolve_internal_speaker_sink", return_value="fake-sink"
+        ), mock.patch.dict(os.environ, {"TTS_LANG": "", "TTS_EN_VOICE": "", "QUIZ_EN_VOICE": ""}, clear=False):
+            ok_short = speak_text("네, 다음 곡으로 넘어갈게요.", voice="supertonic-ko", enabled=True)
+        self.assertTrue(ok_short)
+        self.assertEqual(synthesized, ["네, 다음 곡으로 넘어갈게요."])
+        self.assertEqual(len(played), 1)
+
     def test_kokoro_tts_synthesis_and_fallback(self) -> None:
         import wave, io, struct
         from voice_control.tts import synthesize_pcm, fetch_kokoro_tts_wav

@@ -934,6 +934,61 @@ def synthesize_bilingual_pcm(
     return b"".join(out_parts)
 
 
+_LOCAL_TTS_STREAM_MAX_CHARS = 42
+_LOCAL_TTS_STREAM_GAP_MS = 90
+
+
+def _is_local_tts_voice(voice: str) -> bool:
+    return (
+        voice in ("local-ko", "supertonic-ko", "supertonic-en")
+        or voice.startswith("local-")
+        or voice.startswith("supertonic")
+    )
+
+
+def _speak_pcm_chunks(
+    chunks: list[str],
+    lang: str,
+    voice: str,
+    rate_pct: int,
+    pitch_hz: int,
+) -> bool:
+    """Synthesize local TTS sentence chunks sequentially while playing earlier chunks.
+
+    A single synthesis worker preserves order and overlaps chunk N+1 generation with
+    chunk N playback, reducing first-audio latency for longer responses without
+    changing voices or step quality.
+    """
+    if not chunks:
+        return False
+    env = pulse_env()
+    sink = resolve_internal_speaker_sink(env)
+    gap_pcm = _silence_pcm(_LOCAL_TTS_STREAM_GAP_MS)
+    played_any = False
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        futures = [
+            pool.submit(synthesize_pcm, chunk, lang, voice, rate_pct, pitch_hz)
+            for chunk in chunks
+        ]
+        for idx, fut in enumerate(futures):
+            try:
+                pcm = fut.result()
+            except Exception as exc:
+                log.warning("Streaming local TTS chunk %d failed: %s", idx, exc)
+                continue
+            if not pcm:
+                continue
+            pcm = _trim_pcm_silence(pcm)
+            if not pcm:
+                continue
+            if played_any and gap_pcm:
+                pcm = gap_pcm + pcm
+            ok, sink = play_pcm(pcm, sink=sink, env=env)
+            if ok:
+                played_any = True
+    return played_any
+
+
 def speak_text(
     text: str,
     lang: str | None = None,
@@ -957,6 +1012,15 @@ def speak_text(
     env_lang = os.environ.get("TTS_LANG", "").strip()
 
     if bilingual and lang is None and not env_lang:
+        ko_voice, resolved_en_voice = resolve_bilingual_voices(chosen_voice, en_voice=en_voice)
+        plan = _split_bilingual_plan(text)
+        if len(plan) == 1:
+            seg_lang, seg_text, _ = plan[0]
+            seg_voice = resolved_en_voice if seg_lang == "en" else ko_voice
+            if _is_local_tts_voice(seg_voice):
+                chunks = split_tts_chunks(seg_text, max_chars=_LOCAL_TTS_STREAM_MAX_CHARS)
+                if len(chunks) >= 2:
+                    return _speak_pcm_chunks(chunks, seg_lang, seg_voice, chosen_rate, chosen_pitch)
         pcm = synthesize_bilingual_pcm(
             text,
             voice=chosen_voice,
@@ -966,6 +1030,10 @@ def speak_text(
         )
     else:
         chosen_lang = lang or env_lang or _detect_tts_lang(text)
+        if _is_local_tts_voice(chosen_voice):
+            chunks = split_tts_chunks(text, max_chars=_LOCAL_TTS_STREAM_MAX_CHARS)
+            if len(chunks) >= 2:
+                return _speak_pcm_chunks(chunks, chosen_lang, chosen_voice, chosen_rate, chosen_pitch)
         pcm = synthesize_pcm(text, chosen_lang, chosen_voice, chosen_rate, chosen_pitch)
 
     if not pcm:
