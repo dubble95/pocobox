@@ -736,6 +736,43 @@ class TestVoiceDSPAndDucking(unittest.TestCase):
             self.assertTrue(any("VOICE_WAKE_SNR_RATIO" in r for r in summary["recommendations"]))
             self.assertTrue(any("VOICE_WAKE_MIN_CONF" in r for r in summary["recommendations"]))
 
+    def test_telemetry_files_are_private_and_existing_modes_normalized(self) -> None:
+        import tempfile
+        from voice_control.telemetry import VoiceTelemetryLogger
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            log_path = root / "telemetry.jsonl"
+            clips_dir = root / "clips"
+            pending_dir = clips_dir / "pending"
+            command_dir = root / "command_clips"
+            pending_dir.mkdir(parents=True)
+            command_dir.mkdir()
+            for directory in (clips_dir, pending_dir, command_dir):
+                directory.chmod(0o755)
+            old_wav = pending_dir / "old.wav"
+            old_json = pending_dir / "old.json"
+            old_wav.write_bytes(b"wav")
+            old_json.write_text("{}")
+            log_path.write_text("{}\n")
+            for path in (old_wav, old_json, log_path):
+                path.chmod(0o644)
+
+            tel = VoiceTelemetryLogger(path=log_path, clips_dir=clips_dir)
+            for directory in (root, clips_dir, pending_dir, command_dir):
+                self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+            for path in (old_wav, old_json, log_path):
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+            wav = pcm_to_wav_bytes(_make_sine_pcm(1000.0, dur_sec=0.1, amp=4000))
+            pending = tel.save_wake_clip(wav, "pending", {"phrase": "poco ya"})
+            moved = tel.relabel_wake_clip(pending, "tp")
+            command = tel.save_command_clip(wav, "pause", {"transcript": "멈춰"})
+            tel.record("wake_command_ok", phrase="poco ya")
+            for path in (Path(moved), Path(moved).with_suffix(".json"), Path(command), Path(command).with_suffix(".json"), log_path):
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(Path(moved).parent.stat().st_mode & 0o777, 0o700)
+
     def test_telemetry_tuning_recommendations_require_representative_samples(self) -> None:
         from voice_control.telemetry import summarize_events
 

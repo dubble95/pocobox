@@ -28,6 +28,41 @@ MAX_LOG_BYTES = 10 * 1024 * 1024  # 10 MB rotation threshold
 MIN_TUNING_SAMPLES_PER_CLASS = 5
 
 
+def _secure_directory(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path.chmod(0o700)
+
+
+def _secure_file(path: Path) -> None:
+    if path.exists() and not path.is_symlink():
+        path.chmod(0o600)
+
+
+def _normalize_private_tree(directory: Path) -> None:
+    _secure_directory(directory)
+    for path in directory.rglob("*"):
+        if path.is_symlink():
+            continue
+        if path.is_dir():
+            path.chmod(0o700)
+        elif path.suffix in (".wav", ".json", ".jsonl") or path.name.endswith(".jsonl.1"):
+            path.chmod(0o600)
+
+
+def _write_private_bytes(path: Path, data: bytes) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        os.fchmod(handle.fileno(), 0o600)
+        handle.write(data)
+
+
+def _write_private_text(path: Path, text: str) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        os.fchmod(handle.fileno(), 0o600)
+        handle.write(text)
+
+
 def _percentile(values: list[float], pct: float) -> float | None:
     if not values:
         return None
@@ -67,6 +102,14 @@ class VoiceTelemetryLogger:
         self._lock = threading.Lock()
         self.enabled = os.environ.get("VOICE_TELEMETRY_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
         self._disabled_warned = False
+        try:
+            for directory in {self.path.parent, self.clips_dir, self.command_clips_dir}:
+                if directory.exists():
+                    _normalize_private_tree(directory)
+            _secure_file(self.path)
+            _secure_file(self.path.with_suffix(self.path.suffix + ".1"))
+        except OSError as exc:
+            log.warning("Cannot secure telemetry files under %s: %s", self.path.parent, exc)
 
     def _prune_clips_unlocked(self) -> None:
         """Keep total saved wake WAV clips <= max_clip_files by deleting oldest pairs."""
@@ -104,9 +147,9 @@ class VoiceTelemetryLogger:
         }
         with self._lock:
             try:
-                target_dir.mkdir(parents=True, exist_ok=True)
-                wav_path.write_bytes(wav_bytes)
-                meta_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+                _secure_directory(target_dir)
+                _write_private_bytes(wav_path, wav_bytes)
+                _write_private_text(meta_path, json.dumps(payload, ensure_ascii=False, indent=2))
                 self._prune_clips_unlocked()
                 return str(wav_path)
             except OSError as exc:
@@ -129,8 +172,9 @@ class VoiceTelemetryLogger:
             try:
                 if not src_wav.exists():
                     return None
-                dst_dir.mkdir(parents=True, exist_ok=True)
+                _secure_directory(dst_dir)
                 src_wav.replace(dst_wav)
+                _secure_file(dst_wav)
                 meta_obj: dict[str, Any] = {}
                 if src_meta.exists():
                     try:
@@ -143,7 +187,7 @@ class VoiceTelemetryLogger:
                     for k, v in extra_meta.items():
                         if v is not None:
                             meta_obj[k] = round(v, 4) if isinstance(v, float) else v
-                dst_meta.write_text(json.dumps(meta_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+                _write_private_text(dst_meta, json.dumps(meta_obj, ensure_ascii=False, indent=2))
                 return str(dst_wav)
             except OSError:
                 return None
@@ -182,9 +226,9 @@ class VoiceTelemetryLogger:
         }
         with self._lock:
             try:
-                self.command_clips_dir.mkdir(parents=True, exist_ok=True)
-                wav_path.write_bytes(wav_bytes)
-                meta_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+                _secure_directory(self.command_clips_dir)
+                _write_private_bytes(wav_path, wav_bytes)
+                _write_private_text(meta_path, json.dumps(payload, ensure_ascii=False, indent=2))
                 self._prune_command_clips_unlocked()
                 return str(wav_path)
             except OSError as exc:
@@ -242,12 +286,14 @@ class VoiceTelemetryLogger:
         line = json.dumps(entry, ensure_ascii=False) + "\n"
         with self._lock:
             try:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
+                _secure_directory(self.path.parent)
                 if self.path.exists() and self.path.stat().st_size >= self.max_bytes:
                     rotated = self.path.with_suffix(self.path.suffix + ".1")
                     self.path.replace(rotated)
+                    _secure_file(rotated)
                 with self.path.open("a", encoding="utf-8") as fh:
                     fh.write(line)
+                _secure_file(self.path)
             except OSError as exc:
                 if not self._disabled_warned:
                     log.warning("Cannot write telemetry log %s: %s", self.path, exc)

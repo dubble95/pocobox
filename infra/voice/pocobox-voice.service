@@ -8,6 +8,7 @@ Type=simple
 User=user
 Group=audio
 SupplementaryGroups=input
+UMask=0077
 Environment=XDG_RUNTIME_DIR=/run/user/10000
 Environment=PULSE_SERVER=unix:/run/user/10000/pulse/native
 EnvironmentFile=-/etc/pocobox/voice.env
