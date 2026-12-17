@@ -72,7 +72,7 @@ UI_VERSION_PLACEHOLDER
 # restarting services. These checks only read the staged deployment inputs.
 python3 -m compileall -q -f "${SRC}"
 python3 -m json.tool "${SRC}/policies.json" >/dev/null
-python3 -m pip install --no-deps --require-hashes -r "${SRC}/edge-tts-requirements.txt"
+python3 -m pip install --break-system-packages --no-deps --require-hashes -r "${SRC}/edge-tts-requirements.txt"
 if command -v docker >/dev/null 2>&1; then
   docker compose -f "${SRC}/docker-compose.yml" config -q
   docker compose -f "${SRC}/stt/docker-compose.yml" config -q
