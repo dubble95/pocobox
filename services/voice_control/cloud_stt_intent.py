@@ -789,6 +789,7 @@ class HybridVoiceInterpreter:
         *,
         enforce_wake_word: bool = False,
         context: ConversationContext | None = None,
+        use_cloud_fallback: bool = True,
     ) -> VoiceIntent:
         """Local-first SenseVoice STT + offline rule parser (~0.3s); optional cloud fallback for Q&A/unknown."""
         if self.local_stt_url:
@@ -862,7 +863,7 @@ class HybridVoiceInterpreter:
                         log.debug("Local SLM audio fallback failed after STT (%r): %s", transcript, exc)
 
                 # Tier 4: Unknown/complex command or Q&A: escalate text-only to cloud LLM if enabled
-                if self.cloud_fallback and self.has_cloud_api():
+                if use_cloud_fallback and self.cloud_fallback and self.has_cloud_api():
                     try:
                         cloud_intent: VoiceIntent | None = None
                         if self.provider == "gemini" and self.gemini_api_key:
@@ -883,13 +884,13 @@ class HybridVoiceInterpreter:
                 fast.provider = "sensevoice-local"
                 return fast
             except Exception as exc:
-                log.warning("Local SenseVoice STT unavailable (%s); falling back to cloud audio.", exc)
-                if not self.has_cloud_api():
+                log.warning("Local SenseVoice STT unavailable (%s).", exc)
+                if not use_cloud_fallback or not self.has_cloud_api():
                     raise RuntimeError(f"Local STT error ({self.local_stt_url}): {exc}") from exc
 
-        if self.provider == "gemini" and self.gemini_api_key:
+        if use_cloud_fallback and self.provider == "gemini" and self.gemini_api_key:
             return self._gemini_audio_intent(wav_bytes)
-        if self.provider == "openai" and self.openai_api_key:
+        if use_cloud_fallback and self.provider == "openai" and self.openai_api_key:
             transcript = self._openai_transcribe(wav_bytes)
             if not transcript:
                 return VoiceIntent(action=IntentAction.UNKNOWN, raw_text="", confidence=0.0, provider="openai")

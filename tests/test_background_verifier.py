@@ -77,6 +77,19 @@ class TestBackgroundVerifierMismatchLogging(unittest.TestCase):
         os.utime(jf, (old, old))
         os.utime(wav_path, (old, old))
 
+    def test_reinterpretation_disables_cloud_fallback(self) -> None:
+        self._write_clip("clip00", {"action": "unknown", "ok": False, "transcript": "질문"})
+        self.interpreter.interpret_audio.return_value = _make_intent(IntentAction.UNKNOWN, raw_text="질문")
+        verifier = self._make_verifier()
+
+        verifier.scan_once()
+
+        self.interpreter.interpret_audio.assert_called_once_with(
+            mock.ANY,
+            enforce_wake_word=False,
+            use_cloud_fallback=False,
+        )
+
     def test_both_failed_mismatch_downgraded_to_debug(self) -> None:
         self._write_clip("clip01", {"action": "ignored_speech", "ok": False, "transcript": ""})
         self.interpreter.interpret_audio.return_value = _make_intent(

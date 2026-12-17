@@ -265,7 +265,11 @@ class BackgroundVerifier:
             recorded_transcript = str(meta.get("transcript", ""))
             primary_started = time.perf_counter()
             try:
-                intent = self.interpreter.interpret_audio(wav_bytes, enforce_wake_word=False)
+                intent = self.interpreter.interpret_audio(
+                    wav_bytes,
+                    enforce_wake_word=False,
+                    use_cloud_fallback=False,
+                )
             except Exception as exc:
                 log.debug("Re-interpretation failed for %s: %s", stem, exc)
                 with self._lock:

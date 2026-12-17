@@ -810,6 +810,47 @@ class TestVoiceExecutorAndCloud(unittest.TestCase):
         self.assertEqual(info.hits, 1)
         self.assertEqual(info.misses, 2)
 
+    def test_local_sensevoice_can_disable_cloud_fallback(self) -> None:
+        interp = HybridVoiceInterpreter(
+            provider="gemini",
+            gemini_api_key="test-key",
+            local_stt_url="http://127.0.0.1:8766",
+            enable_local_llm=False,
+        )
+        unknown = VoiceIntent(
+            action=IntentAction.UNKNOWN,
+            raw_text="양자 컴퓨터 원리가 뭐야?",
+            provider="sensevoice-local",
+        )
+        with patch.object(
+            interp,
+            "transcribe_local_audio",
+            return_value={"text": "양자 컴퓨터 원리가 뭐야?", "is_music_only": False},
+        ), patch.object(interp, "_parse_with_learning", return_value=unknown), patch.object(
+            interp, "_gemini_text_intent"
+        ) as mock_cloud_text, patch.object(interp, "_gemini_audio_intent") as mock_cloud_audio:
+            intent = interp.interpret_audio(b"private-wav", use_cloud_fallback=False)
+
+        self.assertEqual(intent.action, IntentAction.UNKNOWN)
+        self.assertEqual(intent.provider, "sensevoice-local")
+        mock_cloud_text.assert_not_called()
+        mock_cloud_audio.assert_not_called()
+
+    def test_local_stt_failure_does_not_use_cloud_audio_when_fallback_disabled(self) -> None:
+        interp = HybridVoiceInterpreter(
+            provider="gemini",
+            gemini_api_key="test-key",
+            local_stt_url="http://127.0.0.1:8766",
+            enable_local_llm=False,
+        )
+        with patch.object(interp, "transcribe_local_audio", side_effect=RuntimeError("offline")), patch.object(
+            interp, "_gemini_audio_intent"
+        ) as mock_cloud_audio:
+            with self.assertRaisesRegex(RuntimeError, "Local STT error"):
+                interp.interpret_audio(b"private-wav", use_cloud_fallback=False)
+
+        mock_cloud_audio.assert_not_called()
+
     def test_local_sensevoice_fast_path_skips_cloud(self) -> None:
         interp = HybridVoiceInterpreter(
             provider="gemini",
