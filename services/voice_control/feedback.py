@@ -10,6 +10,7 @@ import struct
 import subprocess
 import time
 import wave
+from functools import lru_cache
 
 SAMPLE_RATE = 24000
 
@@ -388,6 +389,12 @@ def synthesize_tone_wav(notes: list[tuple[float, float]], volume: float = 0.25) 
     - Brief woody mallet attack transient (2.7x f0)
     - Natural polyphonic ring-out so consecutive notes blend musically instead of cutting off
     """
+    normalized_notes = tuple((freq, step_dur) for freq, step_dur in notes)
+    return _synthesize_tone_wav_cached(normalized_notes, volume)
+
+
+@lru_cache(maxsize=32)
+def _synthesize_tone_wav_cached(notes: tuple[tuple[float, float], ...], volume: float = 0.25) -> bytes:
     if not notes:
         return b""
 

@@ -33,7 +33,7 @@ from voice_control.cloud_stt_intent import (  # noqa: E402
     _intent_from_llm_payload,
 )
 from voice_control.executor import VoiceExecutor, format_command_ack  # noqa: E402
-from voice_control.feedback import synthesize_tone_wav  # noqa: E402
+from voice_control.feedback import _synthesize_tone_wav_cached, synthesize_tone_wav  # noqa: E402
 from voice_control.intent_schema import IntentAction, VoiceIntent  # noqa: E402
 from voice_control.rule_parser import parse_command  # noqa: E402
 
@@ -797,6 +797,18 @@ class TestVoiceExecutorAndCloud(unittest.TestCase):
         wav = synthesize_tone_wav([(587.33, 0.08), (880.0, 0.1)])
         self.assertTrue(wav.startswith(b"RIFF"))
         self.assertGreater(len(wav), 2000)
+
+    def test_chime_synthesis_reuses_identical_wav(self) -> None:
+        _synthesize_tone_wav_cached.cache_clear()
+        notes = [(587.33, 0.08), (880.0, 0.1)]
+        first = synthesize_tone_wav(notes, volume=0.25)
+        second = synthesize_tone_wav(notes, volume=0.25)
+        synthesize_tone_wav(notes, volume=0.5)
+
+        self.assertEqual(first, second)
+        info = _synthesize_tone_wav_cached.cache_info()
+        self.assertEqual(info.hits, 1)
+        self.assertEqual(info.misses, 2)
 
     def test_local_sensevoice_fast_path_skips_cloud(self) -> None:
         interp = HybridVoiceInterpreter(
