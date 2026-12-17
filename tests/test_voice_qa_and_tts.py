@@ -899,6 +899,70 @@ class TestVoiceQAAndTTS(unittest.TestCase):
             self.assertTrue(health["available"])
             self.assertEqual(health["model"], "qwen2.5-1.5b-instruct")
 
+    def test_wake_prefix_stripped_before_local_slm_and_cloud_fallback(self) -> None:
+        from voice_control.cloud_stt_intent import HybridVoiceInterpreter
+        from voice_control.intent_schema import VoiceIntent
+
+        interp = HybridVoiceInterpreter(
+            provider="gemini",
+            gemini_api_key="test-key",
+            local_stt_url="http://127.0.0.1:8766",
+            local_llm_url="http://127.0.0.1:8767",
+            enable_local_llm=True,
+        )
+        qa_intent = VoiceIntent(
+            action=IntentAction.ANSWER_QA,
+            raw_text="프랑스 수도가 어디야?",
+            answer="프랑스의 수도는 파리입니다.",
+            confidence=0.95,
+            provider="gemini-text",
+        )
+
+        # Text path: wake prefix must not be forwarded to SLM or cloud.
+        with mock.patch.object(interp, "_local_llm_text_intent", return_value=None) as mock_slm, mock.patch.object(
+            interp, "_gemini_text_intent", return_value=qa_intent
+        ) as mock_gemini:
+            res = interp.interpret_text("포코야 프랑스 수도가 어디야?", use_cloud_fallback=True)
+        self.assertEqual(res.action, IntentAction.ANSWER_QA)
+        self.assertEqual(mock_slm.call_args.args[0], "프랑스 수도가 어디야?")
+        self.assertEqual(mock_gemini.call_args.args[0], "프랑스 수도가 어디야?")
+
+        # Audio path: local STT transcript with wake prefix must be stripped for SLM.
+        slm_intent = VoiceIntent(
+            action=IntentAction.ANSWER_QA,
+            raw_text="양자 컴퓨터 원리가 뭐야?",
+            answer="양자 컴퓨터는 큐비트를 사용합니다.",
+            confidence=0.95,
+            provider="local-slm-qwen0.5b",
+        )
+        with mock.patch.object(
+            interp,
+            "transcribe_local_audio",
+            return_value={"ok": True, "text": "포코야 양자 컴퓨터 원리가 뭐야?", "lang": "ko", "event": "Speech", "is_music_only": False},
+        ), mock.patch.object(interp, "_local_llm_text_intent", return_value=slm_intent) as mock_slm, mock.patch.object(
+            interp, "_gemini_text_intent"
+        ) as mock_gemini:
+            res = interp.interpret_audio(b"fake-wav")
+        self.assertEqual(res.action, IntentAction.ANSWER_QA)
+        self.assertEqual(res.provider, "sensevoice+local-slm")
+        self.assertTrue(res.wake_word_detected)
+        self.assertEqual(mock_slm.call_args.args[0], "양자 컴퓨터 원리가 뭐야?")
+        mock_gemini.assert_not_called()
+
+        # Audio path cloud fallback: wake prefix must also be stripped for Gemini.
+        with mock.patch.object(
+            interp,
+            "transcribe_local_audio",
+            return_value={"ok": True, "text": "포코야 프랑스 수도가 어디야?", "lang": "ko", "event": "Speech", "is_music_only": False},
+        ), mock.patch.object(interp, "_local_llm_text_intent", return_value=None) as mock_slm, mock.patch.object(
+            interp, "_gemini_text_intent", return_value=qa_intent
+        ) as mock_gemini:
+            res = interp.interpret_audio(b"fake-wav")
+        self.assertEqual(res.action, IntentAction.ANSWER_QA)
+        self.assertEqual(res.provider, "sensevoice+gemini-text")
+        self.assertEqual(mock_slm.call_args.args[0], "프랑스 수도가 어디야?")
+        self.assertEqual(mock_gemini.call_args.args[0], "프랑스 수도가 어디야?")
+
     def test_asr_normalization_들어줘_틀줘_옆주곡(self) -> None:
             from voice_control.aliases import normalize_asr_text
 

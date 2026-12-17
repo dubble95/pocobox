@@ -70,11 +70,18 @@ Rules:
 - Use action="answer_qa" when the user asks a general question, trivia, math, definition, recommendation, music/artist info, greeting, or time/date question (e.g. "콜드플레이가 어떤 밴드야?", "프랑스 수도가 어디야?", "38 곱하기 17은?", "저녁 메뉴 추천해줘", "내일 무슨 요일이야?"). Keep "answer" short, accurate, and natural to read aloud (1-2 sentences, Korean unless the user asked in English).
 - Use action="start_quiz" when the user asks to start an English quiz or English listening quiz (e.g. "영어 퀴즈 시작해줘", "영어 문제 내줘", "동물 영어 퀴즈 하자", "English quiz"). Use action="stop_quiz" when they ask to stop/end the quiz.
 - If the speaker did NOT specify a song/artist/genre/mix/question (e.g. only said "포코야" or vague "이 노래 틀어줘"), return action="unknown" unless they clearly said "다시 틀어줘" (resume) or "아무거나 틀어줘" (play_mix).
+- If the speaker names only an artist, song, or genre as a music request (e.g. "베토벤 음악", "쇼팽", "재즈 음악", "아이유 노래"), use action="play_search" (NEVER play_mix) with the canonical TIDAL-friendly query and the matching search_type.
 - For Korean artists/songs/classical works, ALWAYS fix obvious speech-recognition (ASR) mis-hearings (e.g. "잘코스키 피아노 협주 일번 틀어줘" -> query: "Tchaikovsky Piano Concerto No. 1", display_query: "차이코프스키 피아노 협주곡 1번"; "쇼핑 녹턴 틀어줘" -> query: "Chopin Nocturne", display_query: "쇼팽 녹턴"). Put the official TIDAL English/canonical name in "query", the natural spoken Korean title in "display_query", and Korean/shorter variants in "fallback_queries" (e.g. "포코야 아이유 밤편지 틀어줘" -> query: "IU Through the Night", display_query: "아이유 밤편지", fallback_queries: ["밤편지", "IU"]).
 - For playback controls (pause, resume, next, previous, volume_set/up/down, mute, unmute, now_playing), set query and answer to "".
 - For volume_up use positive delta (default 10), for volume_down use negative delta (default -10), for volume_set set volume 0..100.
 - Use action="repeat_one" with enabled=true to repeat the current song indefinitely, or enabled=false to turn repeat off.
 - Return pure JSON only, no markdown fences."""
+
+
+def _strip_wake_for_model(text: str) -> str:
+    """Remove wake prefix before sending text to local SLM / cloud text fallback."""
+    stripped, _ = strip_wake_prefix(text or "")
+    return (stripped or text or "").strip()
 
 
 _LOCAL_SLM_GBNF = r'''root ::= "{" ws "\"action\":" ws action ("," ws "\"query\":" ws string)? ("," ws "\"answer\":" ws string)? ("," ws "\"enabled\":" ws boolean)? ws "}"
@@ -647,6 +654,7 @@ class HybridVoiceInterpreter:
             "\"query\": \"...\", \"answer\": \"...\", \"enabled\": true|false}.\n"
             "Rules:\n"
             "- play_search: user asks to play music/song (clean title/artist only, strip ~틀어줘, ~재생해).\n"
+            "- If the user names only an artist, song, or genre (e.g. 베토벤 음악, 쇼팽, 재즈 음악, 아이유 노래), use play_search with the canonical artist/genre name, NEVER play_mix.\n"
             "- play_mix: user asks to play continuous mix or playlist.\n"
             "- now_playing: user asks what song is playing (지금 무슨 노래야, 이 곡 뭐야).\n"
             "- repeat_one: repeat the current song (enabled=true) or disable repeat (enabled=false).\n"
@@ -655,6 +663,8 @@ class HybridVoiceInterpreter:
             "- unknown: non-command statements, chat, or irrelevant speech.\n"
             "Examples:\n"
             "User: 아이유 밤편지 틀어줘 -> {\"action\": \"play_search\", \"query\": \"아이유 밤편지\", \"answer\": \"\"}\n"
+            "User: 베토벤 음악 -> {\"action\": \"play_search\", \"query\": \"Beethoven\", \"answer\": \"\"}\n"
+            "User: 재즈 음악 -> {\"action\": \"play_search\", \"query\": \"Jazz\", \"answer\": \"\"}\n"
             "User: 대한민국의 수도는 어디야? -> {\"action\": \"answer_qa\", \"query\": \"대한민국의 수도\", \"answer\": \"대한민국의 수도는 서울입니다.\"}\n"
             "User: 오늘 서울 날씨 어때? -> {\"action\": \"weather\", \"query\": \"서울\", \"answer\": \"\"}\n"
             "User: 지금 나오는 노래 뭐야 -> {\"action\": \"now_playing\", \"query\": \"\", \"answer\": \"\"}\n"
@@ -741,11 +751,12 @@ class HybridVoiceInterpreter:
         stripped_content = stripped_content.strip()
         if not stripped_content or len(stripped_content) < 2 or stripped_content in ("어", "응", "야", "음", "아", "네"):
             return local_intent
+        model_text = _strip_wake_for_model(text)
 
         # Tier 3: Local SLM (Qwen2.5-0.5B via llama-server on 127.0.0.1:8767, ~1.2s on-device)
         if self.enable_local_llm and self.local_llm_url:
             try:
-                slm_intent = self._local_llm_text_intent(text, context=context)
+                slm_intent = self._local_llm_text_intent(model_text, context=context)
                 if slm_intent is not None and slm_intent.action != IntentAction.UNKNOWN:
                     if local_intent.wake_word_detected and not slm_intent.wake_word_detected:
                         slm_intent.wake_word_detected = True
@@ -770,9 +781,9 @@ class HybridVoiceInterpreter:
         try:
             cloud_intent: VoiceIntent | None = None
             if self.provider == "gemini" and self.gemini_api_key:
-                cloud_intent = self._gemini_text_intent(text, context=context) if context is not None else self._gemini_text_intent(text)
+                cloud_intent = self._gemini_text_intent(model_text, context=context) if context is not None else self._gemini_text_intent(model_text)
             elif self.provider == "openai" and self.openai_api_key:
-                cloud_intent = self._openai_text_intent(text, context=context) if context is not None else self._openai_text_intent(text)
+                cloud_intent = self._openai_text_intent(model_text, context=context) if context is not None else self._openai_text_intent(model_text)
             if cloud_intent is not None and (
                 cloud_intent.action != IntentAction.UNKNOWN or local_intent.action == IntentAction.UNKNOWN
             ):
@@ -850,10 +861,12 @@ class HybridVoiceInterpreter:
                     fast.provider = "sensevoice-local"
                     return fast
 
+                model_text = _strip_wake_for_model(transcript)
+
                 # Tier 3: Local SLM (Qwen2.5-0.5B via llama-server on 127.0.0.1:8767, ~1.2s on-device)
                 if self.enable_local_llm and self.local_llm_url:
                     try:
-                        slm_intent = self._local_llm_text_intent(transcript, context=context)
+                        slm_intent = self._local_llm_text_intent(model_text, context=context)
                         if slm_intent is not None and slm_intent.action != IntentAction.UNKNOWN:
                             slm_intent.provider = "sensevoice+local-slm"
                             if fast.wake_word_detected and not slm_intent.wake_word_detected:
@@ -867,10 +880,10 @@ class HybridVoiceInterpreter:
                     try:
                         cloud_intent: VoiceIntent | None = None
                         if self.provider == "gemini" and self.gemini_api_key:
-                            cloud_intent = self._gemini_text_intent(transcript, context=context) if context is not None else self._gemini_text_intent(transcript)
+                            cloud_intent = self._gemini_text_intent(model_text, context=context) if context is not None else self._gemini_text_intent(model_text)
                             cloud_intent.provider = "sensevoice+gemini-text"
                         elif self.provider == "openai" and self.openai_api_key:
-                            cloud_intent = self._openai_text_intent(transcript, context=context) if context is not None else self._openai_text_intent(transcript)
+                            cloud_intent = self._openai_text_intent(model_text, context=context) if context is not None else self._openai_text_intent(model_text)
                             cloud_intent.provider = "sensevoice+openai-text"
                         if cloud_intent is not None and (
                             cloud_intent.action != IntentAction.UNKNOWN or fast.action == IntentAction.UNKNOWN

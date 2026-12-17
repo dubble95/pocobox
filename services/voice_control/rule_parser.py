@@ -184,6 +184,11 @@ _CURRENT_TRACK_REF_RE = re.compile(
     r"|^(?:현재곡|지금곡|한\s*곡|한곡)(?:만)?(?:을|를|은|는|이|가|도)?$",
     re.IGNORECASE,
 )
+_BARE_MUSIC_NOUN_RE = re.compile(
+    r"^(?P<base>.+?)\s*(?:의\s*)?(?:음악|노래|곡|트랙)$",
+    re.IGNORECASE,
+)
+_MV_TOKEN_RE = r"(?:뮤직\s*비디(?:오)?|뮤비|\bmv\b|music\s+video)"
 
 
 def _strip_repeat_modifier(text: str) -> tuple[str, bool]:
@@ -653,7 +658,7 @@ def parse_command(raw_text: str, context: Any | None = None) -> VoiceIntent:
     has_ko_play_intent = bool(_KO_PLAY_SUFFIX_RE.search(text)) or is_ko_queue_suffix
     has_en_play_intent = bool(_EN_PLAY_PREFIX_RE.search(text)) or is_en_queue_prefix or is_en_queue_suffix
     is_yt_explicit = bool(re.search(r"(유튜브|유투브|(?<!유)튜브|youtube)", low))
-    is_mv_explicit = bool(re.search(r"(뮤직\s*비디오|뮤비|\bmv\b|music\s+video)", low))
+    is_mv_explicit = bool(re.search(_MV_TOKEN_RE, low))
 
     if is_yt_explicit or is_mv_explicit:
         if (
@@ -682,7 +687,7 @@ def parse_command(raw_text: str, context: Any | None = None) -> VoiceIntent:
             extracted = re.sub(r"(?:사운드는|소리는|사운드|소리)?\s*(?:dac|덱|외장|스피커)\s*(?:으로|로|쪽으로)?\s*(?:출력해줘|틀어줘|재생해줘|해줘)?", "", extracted, flags=re.IGNORECASE).strip()
             extracted = re.sub(r"(?:dac|덱|외장|스피커)\s*(?:으로|로|쪽으로)?", "", extracted, flags=re.IGNORECASE).strip()
             extracted = re.sub(r"\s*(?:쪽으로|으로|로)$", "", extracted).strip()
-            extracted = re.sub(r"(?:뮤직\s*비디오|뮤비|\bmv\b|music\s+video|동영상|영상)", "", extracted, flags=re.IGNORECASE).strip()
+            extracted = re.sub(rf"(?:{_MV_TOKEN_RE}|동영상|영상)", "", extracted, flags=re.IGNORECASE).strip()
             extracted = re.sub(r"\s+(?:노래|음악|곡|영상|좀|한번|한 번)$", "", extracted).strip()
             extracted = re.sub(r"^(?:노래|음악)\s+", "", extracted).strip()
             extracted = re.sub(r"([가-힣a-zA-Z0-9]+)의\s+", r"\1 ", extracted).strip()
@@ -772,31 +777,47 @@ def parse_command(raw_text: str, context: Any | None = None) -> VoiceIntent:
             return yt_direct
 
     # 9.2 Direct track / artist / classical work mention when awake or correcting
+    # Also accept bare "<artist/genre> 음악/노래" requests like "베토벤 음악" or "재즈 음악".
+    direct_candidate = text
+    bare_music_noun = False
+    m_bare = _BARE_MUSIC_NOUN_RE.fullmatch(text)
+    if m_bare:
+        base = m_bare.group("base").strip(" .!?,~")
+        if base and (
+            base in TRACK_ALIASES
+            or base in ARTIST_ALIASES
+            or base in GENRE_MOOD_ALIASES
+            or is_classical_movement_work(base)
+            or is_classical_work(base)
+        ):
+            direct_candidate = base
+            bare_music_noun = True
+
     if (
-        is_music_context
+        (is_music_context or bare_music_noun)
         and not (has_ko_play_intent or has_en_play_intent or is_queue_next)
         and (
-            text in TRACK_ALIASES
-            or text in ARTIST_ALIASES
-            or text in GENRE_MOOD_ALIASES
-            or is_classical_movement_work(text)
-            or is_classical_work(text)
+            direct_candidate in TRACK_ALIASES
+            or direct_candidate in ARTIST_ALIASES
+            or direct_candidate in GENRE_MOOD_ALIASES
+            or is_classical_movement_work(direct_candidate)
+            or is_classical_work(direct_candidate)
         )
     ):
         search_type = "track"
-        if text in ARTIST_ALIASES and text not in TRACK_ALIASES:
+        if direct_candidate in ARTIST_ALIASES and direct_candidate not in TRACK_ALIASES:
             search_type = "artist"
-        elif text in GENRE_MOOD_ALIASES and text not in TRACK_ALIASES:
+        elif direct_candidate in GENRE_MOOD_ALIASES and direct_candidate not in TRACK_ALIASES:
             search_type = "playlist"
-        elif is_classical_movement_work(text):
+        elif is_classical_movement_work(direct_candidate):
             search_type = "classical"
 
-        expanded = expand_tidal_queries(text)
-        primary = expanded[0] if expanded else text
+        expanded = expand_tidal_queries(direct_candidate)
+        primary = expanded[0] if expanded else direct_candidate
         fallbacks = expanded[1:] if len(expanded) > 1 else []
-        disp_q = text
-        if text in TRACK_ALIASES and TRACK_ALIASES[text]:
-            disp_q = TRACK_ALIASES[text][-1]
+        disp_q = direct_candidate
+        if direct_candidate in TRACK_ALIASES and TRACK_ALIASES[direct_candidate]:
+            disp_q = TRACK_ALIASES[direct_candidate][-1]
 
         resolved_to_tidal = not bool(re.search(r"[가-힣]", primary))
 
