@@ -2,7 +2,6 @@
 
 ## 2026-12-17 후속 실험
 
-- TODO-2026-12-17 (D20): 배포 의존성 재현성 고정. 검증된 현행 edge-tts 7.3.1 exact pin/wheel hash와 STT Docker `python:3.12-slim` digest·실기기에 이미 설치된 NumPy 버전/hashes를 별도 논리 커밋으로 검토한다. 최신 버전으로 임의 승격하지 않으며, 컨테이너 재빌드 후 SenseVoice dry-run·Supertonic 합성·STT/TTS 지연·RSS·health를 기존과 비교한다. digest 고정으로 보안 업데이트가 막히지 않도록 갱신 절차도 함께 기록한다.
 - TODO-2026-12-17 (A16): WebRTC AudioProcessing 2.1 격리 A/B. Alpine v3.24/aarch64 공식 패키지를 별도 실험 환경에서만 빌드하고 현행 1.3 AEC3와 동일 음악·명령·무음 스트림으로 잔향 억제(dB), STT exact match, wake TP/FP, p50/p95, CPU/RSS를 비교한다. API breaking 변경과 native wrapper 재작성·운영 패키지 교체는 사전 승인 없이는 적용하지 않고, VISEXPORT·direct ALSA 경로는 유지한다. 출처: https://gitlab.freedesktop.org/pulseaudio/webrtc-audio-processing/-/raw/master/NEWS (2026-12-17 확인).
 - TODO-2026-12-17 (S01): voice 서비스 원음 클립 파일 권한 강화. `UMask=0077`과 telemetry WAV/JSON 0600·디렉터리 0700 정규화를 적용하기 전 다른 UID의 읽기 워크플로를 확인한다. rolling recorder 기존 권한·localhost-only 다운로드·dashboard/health 200·클립 저장/순환을 회귀 검증한 뒤에만 적용한다. 출처: https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#UMask= (2026-12-17 확인).
 - TODO-2026-12-17 (N01): NetworkManager `connection.auth-retries=0` 자동 재연결 후보. AP 재부팅/인증 드랍 20회와 잘못된 비밀번호 대조 실험으로 복구 시간·성공률·불필요한 재시도/wakeup을 측정하기 전까지 현행 Wi-Fi no-powersave 설정만 유지한다. 무한 재시도 위험이 있으므로 실측 없는 운영 변경은 금지한다. 출처: https://networkmanager.dev/api/latest/settings-connection.html (2026-12-17 확인).
