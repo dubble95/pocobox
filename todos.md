@@ -1,5 +1,16 @@
 # TODO
 
+## 2026-12-17 후속 실험
+
+- TODO-2026-12-17 (D18): cloud HTTP 재시도 정책 paired 평가. `_http_json`의 고정 0.35초 1회 재시도를 `Retry-After` 준수·지수 백오프·총 대기 상한으로 바꾸는 후보를 429/503 응답 mock과 synthetic paired로 비교한다. 재시도 성공률·전체 p50/p95·quota 소모를 측정하고, 기본 사용자 요청의 최악 지연이 현재 상한을 넘지 않을 때만 적용한다. 그 전까지 현행 0.35초 재시도와 텍스트 전용 cloud fallback을 유지한다.
+- TODO-2026-12-17 (D19): yt-dlp 2026.12.12 고정 업그레이드 평가. 공식 `yt-dlp_linux_aarch64`와 SHA-256을 사용하고 기존 client 순서(`tv_simply,webpage,android_sdkless,android_vr,ios_producer`)는 변경하지 않는다. 대표 20개 영상에서 resolve 성공률·HTTP 206·재생 시작 p50/p95·403/502 복구를 현행 2026.12.06과 paired 비교해 명백한 회귀가 없을 때만 pin과 해시를 갱신한다. 출처: https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.12 (2026-12-17 확인).
+- TODO-2026-12-17 (D20): 배포 의존성 재현성 고정. 검증된 현행 edge-tts 7.3.1 exact pin/wheel hash와 STT Docker `python:3.12-slim` digest·실기기에 이미 설치된 NumPy 버전/hashes를 별도 논리 커밋으로 검토한다. 최신 버전으로 임의 승격하지 않으며, 컨테이너 재빌드 후 SenseVoice dry-run·Supertonic 합성·STT/TTS 지연·RSS·health를 기존과 비교한다. digest 고정으로 보안 업데이트가 막히지 않도록 갱신 절차도 함께 기록한다.
+- TODO-2026-12-17 (A16): WebRTC AudioProcessing 2.1 격리 A/B. Alpine v3.24/aarch64 공식 패키지를 별도 실험 환경에서만 빌드하고 현행 1.3 AEC3와 동일 음악·명령·무음 스트림으로 잔향 억제(dB), STT exact match, wake TP/FP, p50/p95, CPU/RSS를 비교한다. API breaking 변경과 native wrapper 재작성·운영 패키지 교체는 사전 승인 없이는 적용하지 않고, VISEXPORT·direct ALSA 경로는 유지한다. 출처: https://gitlab.freedesktop.org/pulseaudio/webrtc-audio-processing/-/raw/master/NEWS (2026-12-17 확인).
+- TODO-2026-12-17 (S01): voice 서비스 원음 클립 파일 권한 강화. `UMask=0077`과 telemetry WAV/JSON 0600·디렉터리 0700 정규화를 적용하기 전 다른 UID의 읽기 워크플로를 확인한다. rolling recorder 기존 권한·localhost-only 다운로드·dashboard/health 200·클립 저장/순환을 회귀 검증한 뒤에만 적용한다. 출처: https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#UMask= (2026-12-17 확인).
+- TODO-2026-12-17 (N01): NetworkManager `connection.auth-retries=0` 자동 재연결 후보. AP 재부팅/인증 드랍 20회와 잘못된 비밀번호 대조 실험으로 복구 시간·성공률·불필요한 재시도/wakeup을 측정하기 전까지 현행 Wi-Fi no-powersave 설정만 유지한다. 무한 재시도 위험이 있으므로 실측 없는 운영 변경은 금지한다. 출처: https://networkmanager.dev/api/latest/settings-connection.html (2026-12-17 확인).
+- TODO-2026-12-17 (S02): LMS CLI 9090 LAN 노출 축소 검토. 저장소 클라이언트는 9000 JSON-RPC만 사용하지만 외부 CLI 사용자가 있을 수 있으므로 먼저 사용 여부를 확인한다. 사용자 승인 후에만 9090을 loopback으로 제한하고 LMS 9000·Squeezelite·TIDAL·dry-run을 검증한다. 승인 전에는 nftables와 Docker host networking을 변경하지 않는다.
+- TODO-2026-12-17 (T01): Google Cloud Chirp 3 스트리밍 TTS 가능성 평가. 한국어 첫 음성 지연·품질을 현행 Supertonic/edge-tts와 synthetic paired로 비교하되 과금·자격 증명·gRPC/musl 호환성과 외부 텍스트 전송 동의가 선행되어야 한다. 사용자 선택과 비용 승인 없이는 현행 로컬 우선·내장 스피커 경로를 변경하지 않는다. 출처: https://cloud.google.com/text-to-speech/docs/create-audio-text-streaming (2026-12-17 확인).
+
 ## 2026-12-15 후속 실험 (3차)
 
 - TODO-2026-12-15 (D17): 로컬 SLM 호출어 접두사·아티스트 단독 발화 처리 재평가. 실기기 로그에서 `포코야 베토벤 음악.`이 로컬 SLM에서 `play_mix`로 오분류된 반면(규칙 파서는 `베토벤 음악 틀어줘`를 `play_search Beethoven`으로 정상 처리), `interpret_audio`가 로컬 SLM에 호출어가 포함된 원문 `transcript`를 그대로 전달하고 있다. 호출어 제거 텍스트 전달과 "아티스트/곡/장르 단독 발화는 `play_search`" 규칙·예시 보강 후보를 synthetic·실기기 paired로 비교해 정확도·지연·회귀를 측정하고, 통과할 때만 프롬프트/전달 텍스트를 변경한다. 그 전까지 현행 로컬 SLM 프롬프트와 폴백 순서를 유지한다.

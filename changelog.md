@@ -2,6 +2,13 @@
 
 PocoBox의 완료된 작업 기록입니다.
 
+## 2026-12-17
+
+- [x] [완료 2026-12-17] 대시보드 숨김 탭 빠른 폴링 중지 — `pollFast()`가 Page Visibility를 확인해 숨김 상태의 `/display/state` 주기 요청을 5회/초에서 0으로 줄이고, visible 복귀 시 즉시 metrics+slow 갱신을 수행한다. JavaScriptCore 시뮬레이션에서 hidden 200ms tick의 metrics 호출이 1→0, visible tick과 복귀 갱신은 각각 1회로 유지됨을 확인했다. 전체 오프라인 352건 OK(skip 3), 배포 UI 272, 라이브 E2E 3/3. 커밋 `7420f02` main push·배포 완료.
+- [x] [완료 2026-12-17] 차임 WAV 메모이제이션 — `(notes, volume)`별 최대 32개 캐시로 동일 차임의 반복 Python 합성을 제거했다. 7종×3 volume 21개 WAV가 모두 bit-identical하며, 실기기 5쌍 측정에서 합성 p50이 28.444ms→0.00466ms(-99.984%)로 감소했다. 신규 회귀 1건 포함 전체 353건 OK(skip 3), 배포 UI 273, 라이브 E2E 3/3. 커밋 `2759cbd` main push·배포 완료.
+- [x] [완료 2026-12-17] 백그라운드 검증기 로컬 전용화 — 저장된 명령 클립 재해석에 `use_cloud_fallback=False`를 명시해 백그라운드 작업이 Gemini/OpenAI text 또는 cloud audio로 새는 경로를 차단했다. 일반 음성 명령의 기본 cloud fallback은 유지한다. mock에서 외부 호출 1→0, STT 장애 시에도 cloud audio 0을 확인했고 신규 회귀 3건 포함 전체 356건 OK(skip 3), 배포 UI 274, 라이브 E2E 3/3. 커밋 `4109678` main push·배포 완료.
+- [x] [완료 2026-12-17] 전체 음성·오디오 파이프라인 일일 조사와 기준선 검증 — clean worktree `520186c`에서 baseline 352건 OK(skip 3), 의도 180/180, 실기기 dry-run 100/100·라이브 E2E 3/3를 확인했다. 24시간 STT journal n=2,264 p50 252.8ms·p95 328.1ms·ERROR 0, wake telemetry TP 2/FP 2, AEC3 억제 p50 9.2dB를 기록했다. sherpa-onnx 2.0.4·Vosk 0.3.50·SenseVoice 2024-07-17·Supertonic-3·Squeezelite 1612·LMS stable은 현행 유지하고, cloud retry·yt-dlp 2026.12.12·dependency pin·AEC 2.1·파일 권한·네트워크/보안·Chirp 3 후보들을 TODO로 분리했다. 최종 dry-run 100/100·라이브 E2E 3/3·주요 서비스 active·failed unit 0·UI 274를 확인했다. 상세 결과와 출처는 `docs/reports/pipeline-research-2026-12-17.md`에 기록했다.
+
 ## 2026-12-16
 
 - [x] [완료 2026-12-16] 마림바 Rain Dance YouTube 매칭 및 재생 요청 내 반복 처리 — `레인 댄스 반복해서 틀어줘`가 TIDAL 검색 질의 `레인 댄스 반복해서`로 실패하던 문제를 수정했다. 규칙 파서가 재생 명령 안의 `반복해서`·`반복 재생`·`무한 반복` 같은 수식어를 분리해 `repeat_one` 의도를 전달하고, `현재곡을 무한반복해줘`·`이 노래 반복해줘` 같은 현재 곡 반복 명령도 입자/`현재곡` 표기를 인식하도록 확장했다. `레인 댄스`/`레인댄스`/`마림바 rain dance`/`rain dance` 계열 질의는 TIDAL을 거치지 않고 YouTube의 Alice Gomez 마림바 Rain Dance(Vic Firth, `esnBp5yxfCs`)를 최우선 재생하도록 큐레이션 별칭(`youtube-curated`)을 추가했고, YouTube 검색 결과에도 해당 영상을 첫 곡으로 배치한다. YouTube 디스플레이 재생 시작 이벤트에 `repeat_one`을 전달해 한 곡 반복을 즉시 켜고, LMS YouTube 경로·TIDAL 재생에서도 `repeat_one`을 설정한다. `틀어줘어`·`마린바` ASR 정규화와 `튜브에서` YouTube 인식도 추가했다. 신규 회귀 4건을 포함한 전체 오프라인 336건 OK(skip 3).
