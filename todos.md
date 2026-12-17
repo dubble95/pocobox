@@ -2,7 +2,6 @@
 
 ## 2026-12-17 후속 실험
 
-- TODO-2026-12-17 (S01): voice 서비스 원음 클립 파일 권한 강화. `UMask=0077`과 telemetry WAV/JSON 0600·디렉터리 0700 정규화를 적용하기 전 다른 UID의 읽기 워크플로를 확인한다. rolling recorder 기존 권한·localhost-only 다운로드·dashboard/health 200·클립 저장/순환을 회귀 검증한 뒤에만 적용한다. 출처: https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#UMask= (2026-12-17 확인).
 - TODO-2026-12-17 (N01): NetworkManager `connection.auth-retries=0` 자동 재연결 후보. AP 재부팅/인증 드랍 20회와 잘못된 비밀번호 대조 실험으로 복구 시간·성공률·불필요한 재시도/wakeup을 측정하기 전까지 현행 Wi-Fi no-powersave 설정만 유지한다. 무한 재시도 위험이 있으므로 실측 없는 운영 변경은 금지한다. 출처: https://networkmanager.dev/api/latest/settings-connection.html (2026-12-17 확인).
 - TODO-2026-12-17 (S02): LMS CLI 9090 LAN 노출 축소 검토. 저장소 클라이언트는 9000 JSON-RPC만 사용하지만 외부 CLI 사용자가 있을 수 있으므로 먼저 사용 여부를 확인한다. 사용자 승인 후에만 9090을 loopback으로 제한하고 LMS 9000·Squeezelite·TIDAL·dry-run을 검증한다. 승인 전에는 nftables와 Docker host networking을 변경하지 않는다.
 - TODO-2026-12-17 (T01): Google Cloud Chirp 3 스트리밍 TTS 가능성 평가. 한국어 첫 음성 지연·품질을 현행 Supertonic/edge-tts와 synthetic paired로 비교하되 과금·자격 증명·gRPC/musl 호환성과 외부 텍스트 전송 동의가 선행되어야 한다. 사용자 선택과 비용 승인 없이는 현행 로컬 우선·내장 스피커 경로를 변경하지 않는다. 출처: https://cloud.google.com/text-to-speech/docs/create-audio-text-streaming (2026-12-17 확인).
