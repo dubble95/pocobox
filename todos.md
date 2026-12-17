@@ -3,7 +3,7 @@
 ## 2026-12-17 후속 실험
 
 - TODO-2026-12-17 (V27): ignored_speech→명령 재해석 오탐 조사. 백그라운드 검증기가 라이브가 올바르게 무시한 ambient 음성을 `enforce_wake_word=False`로 재해석할 때 로컬 SLM이 ambient 대화·노래 가사를 명령으로 변환해 conf 0.90으로 보고한다. telemetry 최근 2000건 중 165건이 `ignored_speech→play_search/play_mix/answer_qa` WARNING(예: `카레랑 뭐랑 하나된 게낫네요`→`play_mix`, `마 할머니 할아버지가 손잡아줄 때만 와요`→`play_mix`)이고, 나머지 1832건은 `ignored_speech(ok=False)→unknown(ok=False)`의 라벨 어휘 차이로 전부 Structural noise다. 실제 무시된 명령(false negative)인지 ambient 오탐인지 clip별 재검토 후, 오탐이면 로컬 SLM 프롬프트/게이트 보강(D17 후속)과 mismatch 집계·경고 노이즈 정리 정책을 paired 실험으로 결정한다. 현행 집계·WARNING·telemetry 동작은 기존 테스트가 고정하므로 승인·검증 전까지 변경하지 않는다.
-- TODO-2026-12-17 (M01): pocobox-stt 컨테이너 메모리 증가 조사. 2026-12-17 실기기에서 컨테이너 가동 8시간 시점 RSS 1.30GB 확인(AGENTS.md 문서 기준 ~385MB, 12-17 D20 재빌드 직후 측정치 672MB 대비 증가).SenseVoice 2024-07-17 INT8·sherpa-onnx 2.0.4·`lang=ko`·`cpuset=4-7`은 고정 제약을 유지한 채, 24시간 RSS/CPU 추이 측정과 재시작 주기·sherpa-onnx 에디터 할당 관련 업스트림 이슈 조사를 먼저 수행한다. 컨테이너 재생성 같은 운영 조치는 원인 확인 후에만 진행한다.
+- TODO-2026-12-17 (M01): pocobox-stt 컨테이너 메모리 증가 조사. 2026-12-17 실기기에서 컨테이너 가동 8시간 시점 RSS 1.30GB 확인(AGENTS.md 문서 기준 ~385MB, 12-17 D20 재빌드 직후 측정치 672MB 대비 증가). SenseVoice 2024-07-17 INT8·sherpa-onnx 2.0.4·`lang=ko`·`cpuset=4-7`은 고정 제약을 유지한 채, 24시간 RSS/CPU 추이 측정과 재시작 주기·sherpa-onnx 에디터 할당 관련 업스트림 이슈 조사를 먼저 수행한다. 컨테이너 재생성 같은 운영 조치는 원인 확인 후에만 진행한다.
 
 ## 2026-12-15 후속 실험 (2차)
 
