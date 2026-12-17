@@ -773,6 +773,13 @@ class TestVoiceDSPAndDucking(unittest.TestCase):
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             self.assertEqual(Path(moved).parent.stat().st_mode & 0o777, 0o700)
 
+            fresh_root = root / "fresh"
+            fresh = VoiceTelemetryLogger(path=fresh_root / "telemetry.jsonl", clips_dir=fresh_root / "wake")
+            fresh_pending = Path(fresh.save_wake_clip(wav, "pending", {"phrase": "poco ya"}))
+            for directory in (fresh_root, fresh_root / "wake", fresh_pending.parent):
+                self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(fresh_pending.stat().st_mode & 0o777, 0o600)
+
     def test_telemetry_tuning_recommendations_require_representative_samples(self) -> None:
         from voice_control.telemetry import summarize_events
 

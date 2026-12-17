@@ -147,6 +147,8 @@ class VoiceTelemetryLogger:
         }
         with self._lock:
             try:
+                _secure_directory(self.path.parent)
+                _secure_directory(self.clips_dir)
                 _secure_directory(target_dir)
                 _write_private_bytes(wav_path, wav_bytes)
                 _write_private_text(meta_path, json.dumps(payload, ensure_ascii=False, indent=2))
@@ -172,6 +174,8 @@ class VoiceTelemetryLogger:
             try:
                 if not src_wav.exists():
                     return None
+                _secure_directory(self.path.parent)
+                _secure_directory(self.clips_dir)
                 _secure_directory(dst_dir)
                 src_wav.replace(dst_wav)
                 _secure_file(dst_wav)
@@ -226,6 +230,7 @@ class VoiceTelemetryLogger:
         }
         with self._lock:
             try:
+                _secure_directory(self.path.parent)
                 _secure_directory(self.command_clips_dir)
                 _write_private_bytes(wav_path, wav_bytes)
                 _write_private_text(meta_path, json.dumps(payload, ensure_ascii=False, indent=2))
