@@ -2,6 +2,11 @@
 
 PocoBox의 완료된 작업 기록입니다.
 
+## 2026-12-19
+
+- [완료 2026-12-19] M01(pocobox-stt 컨테이너 메모리 증가 조사) 종결 — 15분 주기 RSS 샘플러 데이터 192샘플(2026-12-17T13:43Z→2026-12-19T13:35Z, 47.9시간)로 증가율·변동 범위 확정: 12-18 12:00→23:47 UTC 약 12시간 452MB ±1MB 평탄, 12-19 00:02 활동 시작 시 452→604MB step 후 00:47→10:03 약 9.3시간 636MB ±4MB 평탄, 12:05 635→650MB step 후 평탄. 최근 24h 선형 기울기 +11.4MB/h는 활동 시작 step 점프 2건에서만 비롯되고 평탄 구간 내에서는 수 시간 연속 ±4MB 이내 — 단조·무한 증가 없음 확인. `MALLOC_ARENA_MAX=2`·주기 재시작 타이머는 무한 증가 확인 시에만 적용 조건이므로 미설치, 컨테이너 설정 변경 없음. SenseVoice 2024-07-17 INT8·sherpa-onnx 2.0.4·`lang=ko`·`cpuset=4-7` 고정 유지. 상세: `docs/reports/pipeline-research-2026-12-19.md` §10.3.
+- [완료 2026-12-19] 정례 전체 파이프라인 리서치 — 업스트림 전수 재확인 결과 신규 릴리스 없음(sherpa-onnx 2.0.4, yt-dlp 2026.12.12, LMS 9.1.2-stable digest 동일, squeezelite 상위 커밋 Windows 전용, Vosk v0.3.50, Alpine v3.24 firefox-esr 153.8.0-r0). 기기 복구 후 라이브 검증: 오프라인 359건 OK(skip 3), 의도 187/187(100%, 1.368ms/cmd), 실기기 dry-run 100/100(100%). 적용할 명백한 개선 없음 — 코드 변경·배포 없음. 리포트: `docs/reports/pipeline-research-2026-12-19.md`.
+
 ## 2026-12-17
 
 - [x] [완료 2026-12-17] Muse용 Tailscale 연동 — 실기기에 Alpine `tailscale` 1.98.10을 설치하고 `tailscaled.service`를 부팅 자동 시작·즉시 실행으로 활성화했다. `infra/system/setup-tailscale.sh`를 추가해 배포 시 미설치 패키지 설치와 서비스 활성화를 멱등 수행하고, 이미 로그인된 설정은 보존하며 미로그인 시 인증 URL만 안내하고 핵심 배포를 계속하도록 했다. subnet router·exit node·Funnel은 켜지 않았고 기존 nftables의 `8765/TCP` 허용을 tailnet에서도 그대로 사용한다. 운영 문서에 Muse 연동, 로그인, ACL 최소 허용, 비활성화 방법을 기록했다. 셸 문법 검사와 전체 오프라인 352건 OK(skip 3), 설치 전후 `/health` ok·LMS 연결·`/display`·`/dashboard` 200을 확인했다.

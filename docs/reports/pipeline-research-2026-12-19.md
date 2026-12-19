@@ -122,3 +122,34 @@ curl -s https://api.github.com/repos/ggml-org/llama.cpp/releases/latest | python
 | Alpine firefox-esr | https://pkgs.alpinelinux.org/packages?name=firefox-esr&branch=v3.24&arch=aarch64 | 153.8.0-r0 | 2026-12-19 | 153.9 미배포 |
 | LMS stable 태그 | https://hub.docker.com/v2/repositories/lmscommunity/lyrionmusicserver/tags/ | 9.1.2-stable, sha256:260891cf…, 2026-12-04 | 2026-12-19 | 실행 중 digest와 동일 이력 |
 | edge-tts | https://pypi.org/pypi/edge-tts/json | 7.4.2 | 2026-12-19 | 호스트 선택 의존성, 변경 근거 없음 |
+
+## 10. 동일 후속 (22:40 KST, 기기 복구)
+
+사용자 요청으로 동일 실행에서 기기가 복구되어 라이브 측정을 추가 수행했다.
+
+### 10.1 기기 상태 (read-only)
+
+- `ping pocobox.local` 0% 손실(4.6ms), SSH 정상, `/health` ok — voice/STT/LMS/Squeezelite/DAC 전부 정상.
+- pocobox-stt: Up 2 days, 648MiB(총 5.4GiB 중), pocobox-lms: Up 6 days, 310MiB. voice 저널 24h 오류 클러스터링 결과 신규 패턴 0건 — YouTube MSE 재시도 WARNING(12:02, 12:13)만 존재하며 기존 재시도 경로로 복구됨(`retry-playback-resumed`).
+- AEC3 active(8.3dB 감소, delay 100ms vis), false_wake_rejected 0, adaptive_learning pending 2(기존과 동일).
+
+### 10.2 라이브 검증
+
+| 명령 | 결과 |
+| --- | --- |
+| `run_voice_benchmark.py --live http://pocobox.local:8765 --live-limit 100` | **100/100 (100.0%)** |
+| 오프라인 의도 벤치마크 | 187/187 (100.0%, 1.368ms/cmd) |
+
+### 10.3 C08/M01 — STT RSS 24시간+ 종결 측정 (측정 완료)
+
+샘플러 CSV 192샘플(4-field), 2026-12-17T13:43Z→2026-12-19T13:35Z(47.9시간) 분석:
+
+- **프로파일:** 12-18 12:00→23:47 UTC 약 12시간 452MB ±1MB 완전 평탄 → 12-19 00:02 활동 시작 시 452→604MB step → 00:47→10:03 약 9.3시간 636MB ±4MB 평탄 → 12:05 635→650MB step → 13:35까지 648~650MB 평탄.
+- **판정:** 최근 24h 선형 기울기 +11.4MB/h로 보이나, 이는 활동 시작 시점의 두 번의 step 점프(452→604, 635→650)에서만 비롯되고 각 평탄 구간 내에서는 수 시간 연속 ±4MB 이내로 평탄 — **단조 증가·무한 증가 없음**. 사전 등록 임계(24시간+ 데이터) 도달로 M01 **종결**: `MALLOC_ARENA_MAX=2`·주기 재시작 타이머는 "무한 증가가 확인된 경우에만" 적용 조건이므로 설치하지 않음. 12-17의 1.30GB 관측은 활동 피크로 재확인되는 패턴과 일치.
+- 1차 출처: 기기 로컬 `/srv/pocobox/logs/stt_rss_samples.csv` (2026-12-19T13:35Z 샘플 기준). 사본은 로컬 `/tmp`에만 존재(세션 종료 시 정리).
+
+### 10.4 후속 상태
+
+- **M01: 종결** — changelog.md로 이동, todos.md에서 제거.
+- **L02(llama.cpp v1.2.0):** 기기 복구로 실행 조건 충족 — 알파인 네이티브 빌드 + paired A/B는 별도 실험 단위(TODO 유지).
+- 코드 변경 없음 → 배포·라이브 E2E 재실행 불필요.
