@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -771,9 +772,12 @@ class TestDaemonYouTubeEndpointsAndState(unittest.TestCase):
         }
         calls: list[list[str]] = []
 
-        def fake_extract(args, timeout=None):
+        def fake_extract(args, timeout=None, *, skipped_clients=(), capture_client=False):
             calls.append(args)
-            return json.dumps(payload)
+            for client in ("android_sdkless", "ios_producer", ""):
+                if client not in skipped_clients:
+                    return (json.dumps(payload), client) if capture_client else json.dumps(payload)
+            raise RuntimeError("all clients failed")
 
         with mock.patch.dict(os.environ, {"YOUTUBE_YTDLP_BINARY": "/fake/yt-dlp"}), \
              mock.patch("voice_control.youtube.run_youtube_extractor", side_effect=fake_extract), \
@@ -781,16 +785,22 @@ class TestDaemonYouTubeEndpointsAndState(unittest.TestCase):
              mock.patch.dict(voice_control.youtube._YOUTUBE_BAD_CLIENTS, {}, clear=True):
             first = resolve_youtube_media("BqGTb4ZFAS8")
             self.assertEqual(first["player_client"], "android_sdkless")
+            self.assertEqual(len(calls), 1)  # one extractor call per resolve, no redundant re-runs
             evict_youtube_media_cache("BqGTb4ZFAS8", first["player_client"])
             second = resolve_youtube_media("BqGTb4ZFAS8")
             self.assertEqual(second["player_client"], "ios_producer")
+            self.assertEqual(len(calls), 2)
             evict_youtube_media_cache("BqGTb4ZFAS8", second["player_client"])
             third = resolve_youtube_media("BqGTb4ZFAS8")
             self.assertEqual(third["player_client"], "default")
+            self.assertEqual(len(calls), 3)
 
-        self.assertIn("player_client=android_sdkless", " ".join(calls[0]))
-        self.assertIn("player_client=ios_producer", " ".join(calls[1]))
-        self.assertNotIn("--extractor-args", calls[2])
+        # resolve delegates client-variant building to the extractor: one
+        # plain extract call per resolve, never redundant re-runs.
+        self.assertEqual(
+            calls[0], ["-J", "--no-warnings", "--no-playlist", "https://www.youtube.com/watch?v=BqGTb4ZFAS8"]
+        )
+        self.assertEqual(len(calls), 3)
 
     def test_resolve_youtube_media_parses_and_caches(self) -> None:
         payload = {
@@ -804,7 +814,10 @@ class TestDaemonYouTubeEndpointsAndState(unittest.TestCase):
             ],
         }
         with mock.patch.dict(os.environ, {"YOUTUBE_YTDLP_BINARY": "/fake/yt-dlp"}), \
-             mock.patch("voice_control.youtube.run_youtube_extractor", return_value=json.dumps(payload)) as mock_run, \
+             mock.patch(
+                 "voice_control.youtube.run_youtube_extractor",
+                 return_value=(json.dumps(payload), "android_sdkless"),
+             ) as mock_run, \
              mock.patch.dict(voice_control.youtube._YOUTUBE_MEDIA_CACHE, {}, clear=True):
             first = resolve_youtube_media("BqGTb4ZFAS8")
             second = resolve_youtube_media("BqGTb4ZFAS8")
@@ -819,6 +832,75 @@ class TestDaemonYouTubeEndpointsAndState(unittest.TestCase):
         self.assertEqual(second["video_url"], first["video_url"])
         self.assertEqual(second["audio_url"], first["audio_url"])
         mock_run.assert_called_once()
+
+    def test_run_youtube_extractor_bounds_each_attempt_and_rotates_on_timeout(self) -> None:
+        """A hung client is killed at the per-attempt deadline; the next client is tried."""
+        env = {"YOUTUBE_YTDLP_BINARY": "/fake/yt-dlp", "YOUTUBE_YTDLP_TIMEOUT": "25"}
+        calls: list[list[str]] = []
+        timeouts: list[float | None] = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            timeouts.append(kwargs.get("timeout"))
+            if len(calls) == 1:
+                raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout") or 0)
+            return mock.Mock(returncode=0, stdout="ok", stderr="")
+
+        with mock.patch.dict(os.environ, env, clear=False), \
+             mock.patch("voice_control.youtube.subprocess.run", side_effect=fake_run):
+            out = voice_control.youtube.run_youtube_extractor(["-J", "https://www.youtube.com/watch?v=BqGTb4ZFAS8"])
+
+        self.assertEqual(out, "ok")
+        self.assertEqual(len(calls), 2)
+        self.assertLessEqual(timeouts[0], voice_control.youtube._YTDLP_PER_ATTEMPT_TIMEOUT_SEC)
+        self.assertIn("player_client=android_sdkless", " ".join(calls[0]))
+        self.assertIn("player_client=ios_producer", " ".join(calls[1]))
+
+    def test_run_youtube_extractor_overall_timeout_bounds_total_runtime(self) -> None:
+        """When every client hangs, total time is bounded by the overall timeout."""
+        env = {"YOUTUBE_YTDLP_BINARY": "/fake/yt-dlp", "YOUTUBE_YTDLP_TIMEOUT": "3"}
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout") or 0)
+
+        with mock.patch.dict(os.environ, env, clear=False), \
+             mock.patch.object(
+                 voice_control.youtube, "_YTDLP_PER_ATTEMPT_TIMEOUT_SEC", 0.5
+             ), \
+             mock.patch("voice_control.youtube.subprocess.run", side_effect=fake_run):
+            with self.assertRaises(subprocess.SubprocessError):
+                started = time.monotonic()
+                voice_control.youtube.run_youtube_extractor(["-J", "https://www.youtube.com/watch?v=BqGTb4ZFAS8"])
+        self.assertLess(time.monotonic() - started, 2.0)
+        self.assertEqual(len(calls), 3)
+
+    def test_resolve_youtube_media_skips_known_bad_clients_without_reruns(self) -> None:
+        """resolve_youtube_media never re-runs a client already marked bad for the video."""
+        payload = {
+            "title": "T",
+            "formats": [
+                {"protocol": "https", "url": "a", "ext": "m4a", "acodec": "mp4a.40.2", "vcodec": "none", "abr": 129},
+                {"protocol": "https", "url": "v", "ext": "mp4", "acodec": "none", "vcodec": "avc1.4D401F", "height": 720},
+            ],
+        }
+        seen: list[tuple[str, ...]] = []
+
+        def fake_extract(args, timeout=None, *, skipped_clients=(), capture_client=False):
+            seen.append(tuple(skipped_clients))
+            return (json.dumps(payload), "android_sdkless")
+
+        with mock.patch.dict(os.environ, {"YOUTUBE_YTDLP_BINARY": "/fake/yt-dlp"}), \
+             mock.patch("voice_control.youtube.run_youtube_extractor", side_effect=fake_extract), \
+             mock.patch.dict(voice_control.youtube._YOUTUBE_MEDIA_CACHE, {}, clear=True), \
+             mock.patch.dict(voice_control.youtube._YOUTUBE_BAD_CLIENTS, {}, clear=True):
+            first = resolve_youtube_media("BqGTb4ZFAS8")
+            self.assertEqual(first["player_client"], "android_sdkless")
+            self.assertEqual(seen, [()])
+            evict_youtube_media_cache("BqGTb4ZFAS8", first["player_client"])
+            second = resolve_youtube_media("BqGTb4ZFAS8")
+            self.assertEqual(seen, [(), ("android_sdkless",)])
 
     def test_direct_url_video_mode_publishes_mse_queue(self) -> None:
         intent = parse_command("https://www.youtube.com/watch?v=BqGTb4ZFAS8&list=RDpgYEJHJXFB4&index=2")

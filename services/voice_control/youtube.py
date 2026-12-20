@@ -723,11 +723,32 @@ def _ytdlp_command() -> list[str]:
 _YOUTUBE_PLAYER_CLIENT_FALLBACKS = ("android_sdkless", "ios_producer")
 
 
-def run_youtube_extractor(args: list[str], timeout: float | None = None) -> str:
+# A single yt-dlp client attempt is killed after this many seconds so a slow
+# or blocked player client (e.g. googlevideo stalling on android_sdkless)
+# cannot serialize the full 25s timeout ahead of the next client.
+_YTDLP_PER_ATTEMPT_TIMEOUT_SEC = 15.0
+
+
+def run_youtube_extractor(
+    args: list[str],
+    timeout: float | None = None,
+    *,
+    skipped_clients: tuple[str, ...] = (),
+    capture_client: bool = False,
+) -> str | tuple[str, str]:
     """Run the standalone yt-dlp binary shared with the LMS YouTube plugin.
 
-    A player client override (YOUTUBE_PLAYER_CLIENT) is tried first, then the
-    known-working fallback clients, and finally yt-dlp's own default client.
+    Player-client overrides (YOUTUBE_PLAYER_CLIENT, then android_sdkless /
+    ios_producer, then yt-dlp's own default client) are tried serially, each
+    with its own deadline bounded by the overall timeout, and the first
+    successful extraction is returned immediately. Clients already known bad
+    for the target video are skipped and a client is never re-run after it has
+    failed. A slow client therefore no longer blocks the next client for the
+    full timeout, and total resolve time is bounded by the overall timeout
+    instead of stacking per-client timeouts.
+
+    When capture_client is true, returns (stdout, client) where client is the
+    player client that produced the result ("" means yt-dlp's default).
     """
     effective_timeout = timeout or float(os.environ.get("YOUTUBE_YTDLP_TIMEOUT", "25"))
     player_client = os.environ.get("YOUTUBE_PLAYER_CLIENT", "").strip()
@@ -735,24 +756,38 @@ def run_youtube_extractor(args: list[str], timeout: float | None = None) -> str:
     for fallback in _YOUTUBE_PLAYER_CLIENT_FALLBACKS:
         if fallback not in clients:
             clients.append(fallback)
-    attempts: list[list[str]] = []
+    clients.append("")  # empty client = yt-dlp's own default client, tried last
+    skipped = set(skipped_clients)
+
+    attempts: list[tuple[list[str], str]] = []
     if "--extractor-args" not in args:
         for client in clients:
-            attempts.append(["--extractor-args", f"youtube:player_client={client}", *args])
-    attempts.append(args)
+            if client in skipped:
+                continue
+            if client:
+                attempts.append((["--extractor-args", f"youtube:player_client={client}", *args], client))
+            else:
+                attempts.append((args, ""))  # empty client = yt-dlp's own default
+    else:
+        attempts.append((args, player_client or ""))
 
+    deadline = time.monotonic() + effective_timeout
     last_error: Exception | None = None
-    for attempt in attempts:
+    for attempt, client in attempts:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        attempt_timeout = min(remaining, _YTDLP_PER_ATTEMPT_TIMEOUT_SEC)
         try:
             result = subprocess.run(
                 _ytdlp_command() + attempt,
                 capture_output=True,
                 text=True,
-                timeout=effective_timeout,
+                timeout=attempt_timeout,
                 check=False,
             )
             if result.returncode == 0:
-                return result.stdout
+                return (result.stdout, client) if capture_client else result.stdout
             last_error = RuntimeError((result.stderr or "yt-dlp failed").strip()[-300:])
         except subprocess.SubprocessError as exc:
             last_error = exc
@@ -765,18 +800,6 @@ _YOUTUBE_MEDIA_TTL_SEC = 3.0 * 3600.0
 # Resolve still succeeds with those clients, so without rotation a retry would
 # just fetch another equally unusable URL from the same client.
 _YOUTUBE_BAD_CLIENTS: dict[str, set[str]] = {}
-
-
-def _player_client_candidates(skipped: set[str]) -> list[str]:
-    override = os.environ.get("YOUTUBE_PLAYER_CLIENT", "").strip()
-    clients = [override] if override and override != "default" else []
-    clients.extend(_YOUTUBE_PLAYER_CLIENT_FALLBACKS)
-    clients.append("")  # empty string = yt-dlp's own default client
-    ordered: list[str] = []
-    for client in clients:
-        if client not in ordered and client not in skipped:
-            ordered.append(client)
-    return ordered
 
 
 def _pick_youtube_formats(
@@ -853,26 +876,20 @@ def resolve_youtube_media(video_id: str) -> dict[str, Any] | None:
             media.get("player_client", "default"),
         )
         return media
-    skipped = _YOUTUBE_BAD_CLIENTS.get(video_id, set())
-    payload: dict[str, Any] | None = None
-    used_client = ""
-    last_error: Exception | None = None
-    for client in _player_client_candidates(skipped) or _player_client_candidates(set()):
-        args = ["-J", "--no-warnings", "--no-playlist", f"https://www.youtube.com/watch?v={video_id}"]
-        if client:
-            args = ["--extractor-args", f"youtube:player_client={client}", *args]
-        try:
-            payload = json.loads(run_youtube_extractor(args))
-            used_client = client
-            break
-        except Exception as exc:
-            last_error = exc
-    if payload is None:
+    skipped = tuple(_YOUTUBE_BAD_CLIENTS.get(video_id, set()))
+    try:
+        stdout, used_client = run_youtube_extractor(
+            ["-J", "--no-warnings", "--no-playlist", f"https://www.youtube.com/watch?v={video_id}"],
+            skipped_clients=skipped,
+            capture_client=True,
+        )
+        payload = json.loads(stdout)
+    except Exception as exc:
         log.warning(
             "YouTube stream resolve failed: id=%s cache=miss resolve_ms=%.1f error=%s",
             video_id,
             (time.monotonic() - started) * 1000.0,
-            last_error,
+            exc,
         )
         return None
     formats = payload.get("formats") or []
