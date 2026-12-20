@@ -15,6 +15,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -119,6 +120,16 @@ PRIVATE_AUDIO_ENDPOINTS = frozenset({
     "/telemetry/command_clip",
     "/telemetry/wake_clip",
 })
+
+# Asia/Seoul is UTC+9 year-round (no DST). Use a fixed offset so the greeting
+# schedule works even without tzdata installed on the device.
+_KST = timezone(timedelta(hours=9))
+
+# Greeting schedule windows (Asia/Seoul local time).
+_GREETING_HOUR = 8          # 08:00 daily greeting time
+_GREETING_LATE_START_HOUR = 10  # 10:00: after this, skip today's greeting
+_GREETING_NIGHT_START_HOUR = 22  # 22:00: night quiet period starts
+_GREETING_NIGHT_END_HOUR = 8     # 08:00: night quiet period ends
 
 
 def _speech_watchdog_timeout(text: str) -> float:
@@ -340,6 +351,12 @@ class VoiceController:
             "tts_rate_pct": self.tts_rate_pct,
             "tts_pitch_hz": self.tts_pitch_hz,
         }
+
+        # Startup greeting state (initialized before _load_voice_prefs so a
+        # persisted last_greeting_date can be loaded and not overwritten).
+        self._last_greeting_date: str | None = None
+        self._greeting_timer: threading.Timer | None = None
+
         self._load_voice_prefs()
 
         self.events = EventHub()
@@ -428,6 +445,8 @@ class VoiceController:
             self.tts_pitch_hz = max(-15, min(15, int(data["tts_pitch_hz"])))
         if "speaker_volume" in data:
             self.speaker_volume = set_internal_speaker_volume(int(data["speaker_volume"]))
+        if "last_greeting_date" in data:
+            self._last_greeting_date = str(data["last_greeting_date"])
 
     def _save_voice_prefs(self) -> None:
         payload = {
@@ -439,6 +458,7 @@ class VoiceController:
             "tts_voice": self.tts_voice,
             "tts_rate_pct": self.tts_rate_pct,
             "tts_pitch_hz": self.tts_pitch_hz,
+            "last_greeting_date": self._last_greeting_date,
         }
         try:
             self._prefs_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1723,19 +1743,106 @@ class VoiceController:
             log.warning("Failed to create diagnostic wake spotter: %s", exc)
             return None
 
-    def announce_startup(self) -> None:
-        """Speak a startup greeting including the current build number (UI_VERSION)."""
-        if not _env_bool("VOICE_STARTUP_GREETING", True):
-            return
-        if not self.enable_tts:
-            return
+    def _now_kst(self) -> datetime:
+        """Current date/time in Asia/Seoul (UTC+9, no DST)."""
+        return datetime.now(_KST)
+
+    def _today_str(self) -> str:
+        """Today's date in Asia/Seoul as YYYY-MM-DD."""
+        return self._now_kst().strftime("%Y-%m-%d")
+
+    def _is_night_hour(self, dt: datetime | None = None) -> bool:
+        """True when the given KST time falls in the night quiet window (22:00-08:00)."""
+        dt = dt or self._now_kst()
+        h = dt.hour
+        return h >= _GREETING_NIGHT_START_HOUR or h < _GREETING_NIGHT_END_HOUR
+
+    def _next_0800_kst(self, dt: datetime | None = None) -> datetime:
+        """Next 08:00 Asia/Seoul on or after ``dt``."""
+        dt = dt or self._now_kst()
+        target = dt.replace(hour=_GREETING_HOUR, minute=0, second=0, microsecond=0)
+        if target <= dt:
+            target += timedelta(days=1)
+        return target
+
+    def _record_greeting_handled(self) -> None:
+        """Mark today's greeting as handled (spoken or intentionally skipped)
+        so it is not retried later the same day. Persists to voice_prefs.json."""
+        self._last_greeting_date = self._today_str()
+        self._save_voice_prefs()
+
+    def _speak_greeting_now(self) -> None:
+        """Speak the startup greeting immediately and record it as handled."""
         greeting = f"안녕하세요, 포코박스 {UI_VERSION}입니다."
         try:
             self.events.publish({"type": "transcript", "text": f"🔊 {greeting}", "wake": False, "ts": time.time()})
             self._speak_answer(greeting, keep_awake_after_sec=5.0)
+            # Mark as handled regardless of speak success so a failed TTS does not
+            # cause repeated retry attempts later the same day.
+            self._record_greeting_handled()
             log.info("Startup greeting spoken: %s", greeting)
         except Exception as exc:
             log.warning("Startup greeting failed: %s", exc)
+
+    def _announce_greeting_at_time(self) -> None:
+        """Timer callback: speak the greeting now that the scheduled time has
+        arrived (e.g. 08:00 KST after a night-hours deferral)."""
+        if not _env_bool("VOICE_STARTUP_GREETING", True):
+            self._record_greeting_handled()
+            return
+        if not self.enable_tts:
+            self._record_greeting_handled()
+            return
+        if self._last_greeting_date == self._today_str():
+            return
+        self._speak_greeting_now()
+
+    def announce_startup(self) -> None:
+        """Speak (or schedule) a startup greeting including the current build
+        number (UI_VERSION), honoring the night quiet window and same-day
+        de-duplication.
+
+        Schedule (Asia/Seoul local time):
+        - 22:00-08:00:   do not speak; defer until 08:00.
+        - 08:00-10:00:   speak immediately if not yet greeted today.
+        - 10:00+:        skip today; next attempt at 08:00 tomorrow.
+        - Already greeted today:  no-op.
+        """
+        if not _env_bool("VOICE_STARTUP_GREETING", True):
+            self._record_greeting_handled()
+            return
+        if not self.enable_tts:
+            self._record_greeting_handled()
+            return
+
+        now = self._now_kst()
+        today = self._today_str()
+        if self._last_greeting_date == today:
+            log.info("Startup greeting skipped: already greeted today (%s)", today)
+            return
+
+        hour = now.hour
+        if self._is_night_hour(now):
+            # Night hours (22:00-08:00): wait until 08:00 KST. Check this
+            # before the late-start window so 22:00-23:59 defers rather than skips.
+            target = self._next_0800_kst(now)
+            delay = max(1.0, (target - now).total_seconds())
+            log.info("Startup greeting deferred: sleeping until 08:00 KST (%.0fs from now).", delay)
+            if self._greeting_timer is not None:
+                try:
+                    self._greeting_timer.cancel()
+                except Exception:
+                    pass
+            self._greeting_timer = threading.Timer(delay, self._announce_greeting_at_time)
+            self._greeting_timer.daemon = True
+            self._greeting_timer.start()
+        elif _GREETING_HOUR <= hour < _GREETING_LATE_START_HOUR:
+            # 08:00-10:00: speak immediately if not yet greeted today.
+            self._speak_greeting_now()
+        else:
+            # After 10:00: skip today, next attempt tomorrow at 08:00.
+            self._record_greeting_handled()
+            log.info("Startup greeting skipped: started after 10:00 KST, will retry tomorrow 08:00.")
 
     def wake_diagnostic(self, seconds: float = 30.0) -> dict[str, Any]:
         """Replay recent rolling audio through the wake-word spotter to diagnose
@@ -3684,9 +3791,11 @@ def main() -> int:
     controller = VoiceController()
     controller.start_background_listeners()
     start_hw_button_watcher(controller)
-    # Speak startup greeting with build number once the audio stack is ready
+    # Speak startup greeting with build number once the audio stack is ready.
+    # The timer is stored on the controller so it can be cancelled on shutdown.
     greeting_timer = threading.Timer(6.0, controller.announce_startup)
     greeting_timer.daemon = True
+    controller._greeting_timer = greeting_timer
     greeting_timer.start()
     server = VoiceHTTPServer((host, port), make_handler(controller))
     log.info(
@@ -3707,6 +3816,11 @@ def main() -> int:
             controller.release_youtube_from_dac()
         if controller.continuous_listener:
             controller.continuous_listener.stop()
+        if controller._greeting_timer is not None:
+            try:
+                controller._greeting_timer.cancel()
+            except Exception:
+                pass
         server.server_close()
     return 0
 
