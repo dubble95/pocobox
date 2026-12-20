@@ -1765,6 +1765,27 @@ class VoiceController:
             target += timedelta(days=1)
         return target
 
+    def _schedule_next_0800_timer(self, now: datetime | None = None) -> None:
+        """다음 날 08:00 KST 인사 타이머를 예약(또는 재예약)한다.
+
+        인사를 발화했든 건너뛰었든(무음/설정 게이트, 10시 이후 스킵,
+        동일 날짜 중복) 모든 경로에서 다음 날 08:00 타이머를 걸어,
+        데몬이 계속 켜져 있어도 매일 아침 인사를 보장한다.
+        기존 타이머가 있으면 먼저 취소해 중복 생성을 방지한다.
+        """
+        now = now or self._now_kst()
+        target = self._next_0800_kst(now)
+        delay = max(1.0, (target - now).total_seconds())
+        if self._greeting_timer is not None:
+            try:
+                self._greeting_timer.cancel()
+            except Exception:
+                pass
+        self._greeting_timer = threading.Timer(delay, self._announce_greeting_at_time)
+        self._greeting_timer.daemon = True
+        self._greeting_timer.start()
+        log.info("Next greeting scheduled at %s KST (%.0fs from now).", target.strftime("%Y-%m-%d 08:00"), delay)
+
     def _record_greeting_handled(self) -> None:
         """Mark today's greeting as handled (spoken or intentionally skipped)
         so it is not retried later the same day. Persists to voice_prefs.json."""
@@ -1786,62 +1807,69 @@ class VoiceController:
 
     def _announce_greeting_at_time(self) -> None:
         """Timer callback: speak the greeting now that the scheduled time has
-        arrived (e.g. 08:00 KST after a night-hours deferral)."""
+        arrived (e.g. 08:00 KST after a night-hours deferral), then reschedule
+        the next 08:00 KST timer."""
         if not _env_bool("VOICE_STARTUP_GREETING", True):
             self._record_greeting_handled()
+            self._schedule_next_0800_timer()
             return
         if not self.enable_tts:
             self._record_greeting_handled()
+            self._schedule_next_0800_timer()
             return
         if self._last_greeting_date == self._today_str():
+            self._schedule_next_0800_timer()
             return
         self._speak_greeting_now()
+        self._schedule_next_0800_timer()
 
     def announce_startup(self) -> None:
         """Speak (or schedule) a startup greeting including the current build
         number (UI_VERSION), honoring the night quiet window and same-day
         de-duplication.
 
+        Every path (speak / night defer / 10:00+ skip / disabled gate /
+        already greeted) (re)schedules the next 08:00 KST timer so the
+        greeting fires daily even when the daemon stays up for days.
+        Timers are deduplicated: an existing timer is cancelled before a new
+        one is created.
+
         Schedule (Asia/Seoul local time):
         - 22:00-08:00:   do not speak; defer until 08:00.
         - 08:00-10:00:   speak immediately if not yet greeted today.
-        - 10:00+:        skip today; next attempt at 08:00 tomorrow.
-        - Already greeted today:  no-op.
+        - 10:00+:        skip today; next attempt tomorrow at 08:00.
+        - Already greeted today:  no-op, but still schedule tomorrow's timer.
         """
         if not _env_bool("VOICE_STARTUP_GREETING", True):
             self._record_greeting_handled()
+            self._schedule_next_0800_timer()
             return
         if not self.enable_tts:
             self._record_greeting_handled()
+            self._schedule_next_0800_timer()
             return
 
         now = self._now_kst()
         today = self._today_str()
         if self._last_greeting_date == today:
             log.info("Startup greeting skipped: already greeted today (%s)", today)
+            self._schedule_next_0800_timer()
             return
 
         hour = now.hour
         if self._is_night_hour(now):
             # Night hours (22:00-08:00): wait until 08:00 KST. Check this
             # before the late-start window so 22:00-23:59 defers rather than skips.
-            target = self._next_0800_kst(now)
-            delay = max(1.0, (target - now).total_seconds())
-            log.info("Startup greeting deferred: sleeping until 08:00 KST (%.0fs from now).", delay)
-            if self._greeting_timer is not None:
-                try:
-                    self._greeting_timer.cancel()
-                except Exception:
-                    pass
-            self._greeting_timer = threading.Timer(delay, self._announce_greeting_at_time)
-            self._greeting_timer.daemon = True
-            self._greeting_timer.start()
+            self._schedule_next_0800_timer(now)
+            log.info("Startup greeting deferred until 08:00 KST (night quiet window).")
         elif _GREETING_HOUR <= hour < _GREETING_LATE_START_HOUR:
             # 08:00-10:00: speak immediately if not yet greeted today.
             self._speak_greeting_now()
+            self._schedule_next_0800_timer()
         else:
             # After 10:00: skip today, next attempt tomorrow at 08:00.
             self._record_greeting_handled()
+            self._schedule_next_0800_timer()
             log.info("Startup greeting skipped: started after 10:00 KST, will retry tomorrow 08:00.")
 
     def wake_diagnostic(self, seconds: float = 30.0) -> dict[str, Any]:

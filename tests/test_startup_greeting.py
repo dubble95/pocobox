@@ -123,6 +123,17 @@ class GreetingHarness:
     def greeting_text(self) -> str:
         return f"안녕하세요, 포코박스 {UI_VERSION}입니다."
 
+    @property
+    def greeting_timer_interval(self) -> float | None:
+        """현재 예약된 인사 타이머의 간격(초), 없으면 None."""
+        timer = self.controller._greeting_timer
+        return float(timer.interval) if timer is not None else None
+
+    @property
+    def greeting_timer_count(self) -> int:
+        """현재 예약된 인사 타이머 개수(0 또는 1). 중복 생성 방지 검증용."""
+        return 1 if self.controller._greeting_timer is not None else 0
+
 
 class TestStartupGreetingNightDeferral(unittest.TestCase):
     """22:00-08:00: greeting deferred until 08:00, not spoken immediately."""
@@ -225,7 +236,9 @@ class TestStartupGreetingLateStart(unittest.TestCase):
                 h.announce()
                 self.assertFalse(h.greeted, "Must not speak after 10:00")
                 self.assertEqual(h.last_greeting_date, "2026-12-20", "Must mark handled to prevent retry")
-                self.assertIsNone(h.controller._greeting_timer, "Must not schedule a timer")
+                # 10시 이후 스킵 후에도 다음 날 08:00 타이머는 재예약되어야 한다.
+                self.assertIsNotNone(h.controller._greeting_timer, "Must schedule tomorrow's 08:00 timer")
+                self.assertAlmostEqual(h.greeting_timer_interval, 22 * 3600, delta=1, msg="Timer should fire tomorrow 08:00")
             finally:
                 h.cleanup()
 
@@ -352,6 +365,103 @@ class TestStartupGreetingPersistence(unittest.TestCase):
                 self.assertFalse(h2.greeted, "Must not re-greet same day from persisted prefs")
             finally:
                 h2.cleanup()
+
+
+class TestStartupGreetingReschedule(unittest.TestCase):
+    """모든 경로(발화/스킵/게이트/중복) 다음 날 08:00 타이머 재예약 및 중복 방지."""
+
+    def test_speak_then_schedule_tomorrow_0800(self) -> None:
+        """08:00에 발화 후 다음 날 08:00 타이머가 재예약된다."""
+        with tempfile.TemporaryDirectory() as tmp:
+            h = GreetingHarness(Path(tmp), _dt(2026, 12, 20, 8, 30))
+            try:
+                h.announce()
+                self.assertTrue(h.greeted)
+                self.assertEqual(h.last_greeting_date, "2026-12-20")
+                self.assertEqual(h.greeting_timer_count, 1)
+                self.assertAlmostEqual(h.greeting_timer_interval, 23 * 3600 + 30 * 60, delta=1,
+                                       msg="Tomorrow 08:00 from 08:30")
+            finally:
+                h.cleanup()
+
+    def test_skip_after_10_schedule_tomorrow_0800(self) -> None:
+        """14:00 스킵 후 다음 날 08:00 타이머가 재예약된다."""
+        with tempfile.TemporaryDirectory() as tmp:
+            h = GreetingHarness(Path(tmp), _dt(2026, 12, 20, 14, 0))
+            try:
+                h.announce()
+                self.assertFalse(h.greeted)
+                self.assertEqual(h.last_greeting_date, "2026-12-20")
+                self.assertEqual(h.greeting_timer_count, 1)
+                self.assertAlmostEqual(h.greeting_timer_interval, 18 * 3600, delta=1,
+                                       msg="Tomorrow 08:00 from 14:00")
+            finally:
+                h.cleanup()
+
+    def test_night_defer_fires_then_schedule_tomorrow(self) -> None:
+        """밤 이연 타이머가 08:00에 발화하고 다시 다음 날 08:00를 예약한다."""
+        with tempfile.TemporaryDirectory() as tmp:
+            h = GreetingHarness(Path(tmp), _dt(2026, 12, 20, 23, 0))
+            try:
+                h.announce()
+                self.assertFalse(h.greeted)
+                self.assertEqual(h.greeting_timer_count, 1)
+                # 자정 시점->내일 08:00 = 9시간
+                self.assertAlmostEqual(h.greeting_timer_interval, 9 * 3600, delta=1)
+                # 예약된 시각으로 시간을進めて 타이머 실행
+                h.controller._now_kst = lambda: _dt(2026, 12, 21, 8, 0)
+                h.fire_deferred()
+                self.assertTrue(h.greeted)
+                self.assertEqual(h.last_greeting_date, "2026-12-21")
+                # 발화 후 다시 다음 날 08:00 예약
+                self.assertEqual(h.greeting_timer_count, 1)
+                self.assertAlmostEqual(h.greeting_timer_interval, 24 * 3600, delta=1,
+                                       msg="Day after tomorrow 08:00")
+            finally:
+                h.cleanup()
+
+    def test_timer_dedup_replaces_existing(self) -> None:
+        """announce_startup을 연속 호출해도 타이머는 하나만 남는다(기존 취소 후 교체)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            h = GreetingHarness(Path(tmp), _dt(2026, 12, 20, 8, 0))
+            try:
+                h.announce()
+                self.assertEqual(h.greeting_timer_count, 1)
+                first_timer = h.controller._greeting_timer
+                # 같은 날 재호출: 중복 발화 없음, 타이머 교체(카운트 1 유지)
+                h.announce()
+                self.assertEqual(len(h.spoken_texts), 1)
+                self.assertEqual(h.greeting_timer_count, 1)
+                self.assertIsNot(h.controller._greeting_timer, first_timer,
+                                 "기존 타이머가 취소되고 새 타이머로 교체되어야 한다")
+            finally:
+                h.cleanup()
+
+    def test_disabled_gate_still_schedules_tomorrow(self) -> None:
+        """VOICE_STARTUP_GREETING=false: 오늘은 발화 안 하지만 내일 08:00 타이머는 예약된다."""
+        with tempfile.TemporaryDirectory() as tmp:
+            h = GreetingHarness(Path(tmp), _dt(2026, 12, 20, 8, 0), startup_greeting=False)
+            try:
+                h.announce()
+                self.assertFalse(h.greeted)
+                self.assertEqual(h.last_greeting_date, "2026-12-20")
+                self.assertEqual(h.greeting_timer_count, 1)
+                self.assertAlmostEqual(h.greeting_timer_interval, 24 * 3600, delta=1)
+            finally:
+                h.cleanup()
+
+    def test_tts_silent_still_schedules_tomorrow(self) -> None:
+        """enable_tts=false: 오늘은 발화 안 하지만 내일 08:00 타이머는 예약된다."""
+        with tempfile.TemporaryDirectory() as tmp:
+            h = GreetingHarness(Path(tmp), _dt(2026, 12, 20, 8, 0), enable_tts=False)
+            try:
+                h.announce()
+                self.assertFalse(h.greeted)
+                self.assertEqual(h.last_greeting_date, "2026-12-20")
+                self.assertEqual(h.greeting_timer_count, 1)
+                self.assertAlmostEqual(h.greeting_timer_interval, 24 * 3600, delta=1)
+            finally:
+                h.cleanup()
 
 
 if __name__ == "__main__":
