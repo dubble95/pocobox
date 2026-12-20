@@ -1414,6 +1414,10 @@ class TestGeminiOptimizationAndTelemetry(unittest.TestCase):
         self.assertEqual(headers["x-goog-api-key"], "test-key")
 
     def test_local_stt_requests_session_bypasses_environment_proxy(self) -> None:
+        try:
+            import requests  # noqa: F401
+        except Exception:
+            self.skipTest("requests module not available")
         with _stt_and_sentinel_proxy() as (stt_url, proxy_url, direct, proxy):
             interp = HybridVoiceInterpreter(provider="local", local_stt_url=stt_url)
             env = {
