@@ -2224,7 +2224,20 @@ class VoiceController:
                 log.debug("YouTube autoplay queue refresh failed: %s", exc)
 
     def _play_direct_youtube_lms(self, intent: VoiceIntent, video: dict[str, Any], t0: float) -> ExecutionResult:
-        """Play a direct link through LMS/yt-dlp instead of an embed-restricted iframe."""
+        """Play a direct link through LMS/yt-dlp instead of an embed-restricted iframe.
+
+        Note on seek/resume position: the LMS YouTube plugin carries the stream's
+        playhead offset between tracks in a playlist and does not reset it to 0 on
+        ``playlist index``; short tracks whose duration is smaller than the carried
+        offset are therefore skipped, and pause/resume resumes from the carried
+        position rather than the beginning. ``playlist seek 0`` is not usable here
+        either -- on this LMS/YouTube-plugin build it closes the player connection
+        (verified on device). PocoBox therefore relies on a fresh ``playlist play``
+        of the youtube:// URL, which starts a newly added track at position 0, and
+        routes multi-track YouTube queues through the kiosk MSE path
+        (_start_display_youtube_queue / startYtCurrent -> ytResumeAtSec = 0) so
+        every track in a playlist always begins at 0 seconds.
+        """
         self.youtube.stop()
         self._youtube_lms_generation += 1
         generation = self._youtube_lms_generation
@@ -2361,6 +2374,11 @@ class VoiceController:
         # Route YouTube/browser audio through external USB DAC if present
         self.route_youtube_to_dac_if_available()
 
+        # YouTubePlaybackManager is index-only: it carries no per-track playhead
+        # offset, so load_queue always begins at start_index (default 0) and the
+        # kiosk (startYtCurrent -> ytGoTo) resets ytResumeAtSec = 0 for every
+        # track. No seek/resume position is carried over between tracks, which is
+        # exactly the behavior the LMS YouTube plugin cannot guarantee.
         self.youtube.load_queue(videos, query=query, start_index=start_index)
         if repeat_one:
             self.youtube.set_repeat_one(True)

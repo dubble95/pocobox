@@ -497,6 +497,47 @@ class TestYouTubeCatalogAndPlaybackManager(unittest.TestCase):
         self.assertFalse(mgr.active)
         self.assertFalse(mgr.repeat_one)
 
+    def test_queue_starts_at_zero_without_position_carry_over(self) -> None:
+        """YouTubePlaybackManager is index-only: every queue begins at start_index
+        (default 0) and carries no per-track playhead offset between tracks.
+
+        This is the PocoBox-side guarantee that the LMS YouTube plugin cannot
+        provide (it carries seek/resume position across tracks and its
+        ``playlist seek 0`` disconnects the player).
+        """
+        items = [
+            {"id": "aaaaaaaaaaa", "title": "Short 1", "duration": 28},
+            {"id": "bbbbbbbbbbb", "title": "Short 2", "duration": 30},
+            {"id": "ccccccccccc", "title": "Short 3", "duration": 36},
+        ]
+
+        # Default start_index = 0: first track begins at position 0.
+        mgr = YouTubePlaybackManager()
+        st = mgr.load_queue(items, query="kpop")
+        self.assertEqual(mgr.index, 0)
+        self.assertEqual(mgr.current_video()["title"], "Short 1")
+        self.assertTrue(mgr.playing)
+        # No per-track playhead/position state that could leak across tracks.
+        self.assertNotIn("position", mgr.__dict__)
+        self.assertNotIn("time", mgr.__dict__)
+
+        # Walking the queue advances index one track at a time; each track is
+        # rendered by the kiosk from 0 seconds (startYtCurrent -> ytResumeAtSec = 0).
+        mgr.next_video()
+        self.assertEqual(mgr.index, 1)
+        self.assertEqual(mgr.current_video()["title"], "Short 2")
+        mgr.next_video()
+        self.assertEqual(mgr.index, 2)
+        self.assertEqual(mgr.current_video()["title"], "Short 3")
+        mgr.next_video()  # wraps
+        self.assertEqual(mgr.index, 0)
+
+        # "처음부터 다시 재생" (playlist index 0) restarts at the first track.
+        mgr.set_index(2)
+        self.assertEqual(mgr.index, 2)
+        mgr.set_index(0)
+        self.assertEqual(mgr.index, 0)
+        self.assertEqual(mgr.current_video()["title"], "Short 1")
 
 class TestYouTubeExecutorIntegration(unittest.TestCase):
     def test_format_command_ack(self) -> None:
@@ -1058,6 +1099,28 @@ class TestDaemonYouTubeEndpointsAndState(unittest.TestCase):
         self.assertEqual(self.ctrl.youtube.next_video()["id"], "vid00000000")
         self.ctrl.handle_youtube_intent(VoiceIntent(action=IntentAction.STOP_YOUTUBE))
         self.assertFalse(self.ctrl.youtube.active)
+
+    def test_start_display_youtube_queue_begins_at_start_index(self) -> None:
+        """_start_display_youtube_queue loads the queue at start_index with no
+        position carry-over, and switches away from the LMS YouTube backend."""
+        with mock.patch.object(self.ctrl.lms, "resolve_player_id", return_value="02:70:6f:63:6f:01"), \
+             mock.patch.object(self.ctrl.lms, "pause"), \
+             mock.patch.object(self.ctrl, "route_youtube_to_dac_if_available"), \
+             mock.patch.object(self.ctrl.events, "publish"):
+            self.ctrl.youtube_lms_active = True  # pre-existing LMS YouTube state
+            items = [{"id": f"vid{i:08d}", "title": f"Song {i}"} for i in range(3)]
+            self.ctrl._start_display_youtube_queue(items, query="kpop", disp_query="K-POP 뮤직비디오", start_index=0)
+
+        # LMS YouTube backend is released for the kiosk (MSE) queue.
+        self.assertFalse(self.ctrl.youtube_lms_active)
+        # Queue begins at index 0 and plays from the first track.
+        self.assertTrue(self.ctrl.youtube.active)
+        self.assertTrue(self.ctrl.youtube.playing)
+        self.assertEqual(self.ctrl.youtube.index, 0)
+        self.assertEqual(len(self.ctrl.youtube.queue), 3)
+        # No per-track position is stored on the manager.
+        self.assertNotIn("position", self.ctrl.youtube.__dict__)
+        self.assertNotIn("time", self.ctrl.youtube.__dict__)
 
     def test_playlist_fetch_failure_reports_error(self) -> None:
         intent = parse_command("https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI")
