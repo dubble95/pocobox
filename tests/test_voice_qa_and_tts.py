@@ -319,12 +319,14 @@ class TestVoiceQAAndTTS(unittest.TestCase):
         self.assertTrue(res.ok)
         self.assertTrue(res.details.get("ack_spoken"))
         self.assertEqual(res.details.get("ack_text"), "네, 차이코프스키 피아노협주곡 1번 틀어드릴게요.")
-        # TIDAL playback starts before confirmation TTS; acknowledgement ducking then restores volume.
+        # Confirmation TTS is spoken immediately (before execution) so the user
+        # hears instant feedback instead of waiting for slow backends such as
+        # YouTube stream resolution; ducking/restore still brackets the TTS.
         self.assertEqual(
             timeline,
             [
-                ("execute_play", "Tchaikovsky Piano Concerto No. 1", 80, False),
                 ("speak", "네, 차이코프스키 피아노협주곡 1번 틀어드릴게요.", 18),
+                ("execute_play", "Tchaikovsky Piano Concerto No. 1", 80, False),
             ],
         )
         self.assertEqual(fake_lms.volume, 80)

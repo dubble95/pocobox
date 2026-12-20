@@ -717,7 +717,13 @@ class VoiceController:
         *,
         dry_run: bool = False,
     ) -> tuple[ExecutionResult, bool]:
-        """Start actionable commands immediately, then speak their confirmation."""
+        """Speak the command confirmation immediately, then start the action.
+
+        The acknowledgment is spoken before execution (not after) so the user
+        hears instant feedback instead of waiting for slow backends such as
+        YouTube stream resolution to finish. If execution fails, a failure
+        message is spoken afterward.
+        """
         ack_text = format_command_ack(intent, is_dac_mode=self.is_dac_mode())
         should_ack = not dry_run and bool(ack_text) and self.enable_tts and self.enable_command_ack
         if should_ack:
@@ -731,12 +737,12 @@ class VoiceController:
             log.info("CMD ACK (%s): %s", intent.action.value, ack_text)
 
         self._refresh_duck_watchdog(DUCK_WATCHDOG_TIMEOUT_SEC)
-        res = self.executor.execute(intent, dry_run=dry_run)
         ack_spoken = self._speak_answer(ack_text) if should_ack else False
+        res = self.executor.execute(intent, dry_run=dry_run)
         if ack_text:
             res.details["ack_text"] = ack_text
         res.details["ack_spoken"] = ack_spoken
-        if ack_spoken and not res.ok:
+        if should_ack and not res.ok:
             self._speak_answer(format_command_failure(res))
         return res, ack_spoken
 
