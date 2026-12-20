@@ -17,6 +17,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "services"))
@@ -24,6 +25,12 @@ sys.path.insert(0, str(REPO_ROOT / "services" / "lms_client"))
 
 from voice_control.daemon import VoiceController  # noqa: E402
 from voice_control.display_ui import UI_VERSION  # noqa: E402
+from voice_control.weather import (  # noqa: E402
+    WeatherForecast,
+    build_date_sentence_ko,
+    build_morning_weather_sentence_ko,
+    fetch_morning_briefing_ko,
+)
 
 _KST = timezone(timedelta(hours=9))
 
@@ -48,15 +55,18 @@ class GreetingHarness:
         enable_tts: bool = True,
         startup_greeting: bool = True,
         mock_save: bool = True,
+        briefing_override: str | None = None,
     ) -> None:
         self.tmp_path = tmp_path
         self.now = now
         self.enable_tts = enable_tts
         self.startup_greeting = startup_greeting
         self.mock_save = mock_save
+        self.briefing_override = briefing_override
         self.spoken_texts: list[str] = []
         self.saved_prefs: list[dict] = []
         self._old_env: dict[str, str | None] = {}
+        self._briefing_patcher: mock._patcher | None = None
         self._setup_env()
         self.controller = VoiceController()
         # Isolate time and TTS after construction; env stays set for announce().
@@ -66,6 +76,16 @@ class GreetingHarness:
         )
         if mock_save:
             self.controller._save_voice_prefs = lambda: self._on_save()  # type: ignore[assignment]
+        # Deterministic offline briefing: mock the weather fetch so tests do not
+        # depend on live network/weather data.  Defaults to date-only briefing.
+        if self.briefing_override is not None:
+            briefing = self.briefing_override
+        else:
+            briefing = build_date_sentence_ko(self.now)
+        self._briefing_patcher = mock.patch(  # type: ignore[assignment]
+            "voice_control.daemon.fetch_morning_briefing_ko", return_value=briefing
+        )
+        self._briefing_patcher.start()
 
     def _setup_env(self) -> None:
         for key, val in {
@@ -78,7 +98,12 @@ class GreetingHarness:
             os.environ[key] = val
 
     def cleanup(self) -> None:
-        """Restore original environment variables."""
+        """Restore original environment variables and stop mock patchers."""
+        if self._briefing_patcher is not None:
+            try:
+                self._briefing_patcher.stop()
+            except Exception:
+                pass
         for key, val in self._old_env.items():
             if val is None:
                 os.environ.pop(key, None)
@@ -121,7 +146,14 @@ class GreetingHarness:
 
     @property
     def greeting_text(self) -> str:
-        return f"안녕하세요, 포코박스 {UI_VERSION}입니다."
+        return f"안녕하세요, 포코박스 {UI_VERSION}입니다. {self.briefing_text}"
+
+    @property
+    def briefing_text(self) -> str:
+        """하네스에 주입된(또는 기본 날짜만) 브리핑 문장."""
+        if self.briefing_override is not None:
+            return self.briefing_override
+        return build_date_sentence_ko(self.now)
 
     @property
     def greeting_timer_interval(self) -> float | None:
@@ -460,6 +492,157 @@ class TestStartupGreetingReschedule(unittest.TestCase):
                 self.assertEqual(h.last_greeting_date, "2026-12-20")
                 self.assertEqual(h.greeting_timer_count, 1)
                 self.assertAlmostEqual(h.greeting_timer_interval, 24 * 3600, delta=1)
+            finally:
+                h.cleanup()
+
+
+class TestMorningBriefing(unittest.TestCase):
+    """아침 브리핑 문장 구성(날짜/요일, 날씨 성공·실패·강수)은 AGENT-PROMPT-BRIEFING.md 요구사항."""
+
+    def _fc(
+        self,
+        *,
+        condition_ko: str = "맑음",
+        current_temp_c: float | None = -2.0,
+        max_temp_c: float | None = 5.0,
+        min_temp_c: float | None = -5.0,
+        precip_prob_pct: int | None = 0,
+        has_precip_now: bool = False,
+        has_precip_expected: bool = False,
+        precip_kind_ko: str = "비",
+        location_name: str = "분당",
+    ) -> WeatherForecast:
+        return WeatherForecast(
+            location_name=location_name,
+            en_location_name="Bundang",
+            day_offset=0,
+            provider="mock-kma",
+            condition_ko=condition_ko,
+            condition_en="Clear",
+            current_temp_c=current_temp_c,
+            min_temp_c=min_temp_c,
+            max_temp_c=max_temp_c,
+            precip_prob_pct=precip_prob_pct,
+            has_precip_now=has_precip_now,
+            has_precip_expected=has_precip_expected,
+            precip_kind_ko=precip_kind_ko,
+        )
+
+    def test_build_date_sentence_ko(self) -> None:
+        """날짜·요일 표기는 '오늘은 12월 21일 월요일입니다.' 형태여야 한다."""
+        kst = timezone(timedelta(hours=9))
+        self.assertEqual(
+            build_date_sentence_ko(datetime(2026, 12, 21, 8, 0, tzinfo=kst)),
+            "오늘은 12월 21일 월요일입니다.",
+        )
+        self.assertEqual(
+            build_date_sentence_ko(datetime(2026, 12, 20, 8, 0, tzinfo=kst)),
+            "오늘은 12월 20일 일요일입니다.",
+        )
+        self.assertEqual(
+            build_date_sentence_ko(datetime(2026, 12, 22, 8, 0, tzinfo=kst)),
+            "오늘은 12월 22일 화요일입니다.",
+        )
+
+    def test_build_morning_weather_sentence_clear_no_precip(self) -> None:
+        """맑음·강수 없음: '분당은 맑고 현재 영하 2도, 낮 최고 5도입니다. 비 소식은 없습니다.'"""
+        fc = self._fc(condition_ko="맑음", current_temp_c=-2.0, max_temp_c=5.0)
+        ans = build_morning_weather_sentence_ko(fc)
+        self.assertIn("분당은 맑고", ans)
+        self.assertIn("현재 영하 2도", ans)
+        self.assertIn("낮 최고 5도", ans)
+        self.assertIn("비 소식은 없습니다.", ans)
+
+    def test_build_morning_weather_sentence_rain_precip(self) -> None:
+        """비·강수 있음: 강수 소식 문장이 포함돼야 한다."""
+        fc = self._fc(
+            condition_ko="비",
+            current_temp_c=10.0,
+            max_temp_c=15.0,
+            has_precip_expected=True,
+            precip_prob_pct=60,
+            precip_kind_ko="비",
+        )
+        ans = build_morning_weather_sentence_ko(fc)
+        self.assertIn("분당은 비가 오고", ans)
+        self.assertIn("비 소식이 있습니다.", ans)
+
+    def test_build_morning_weather_sentence_missing_temps(self) -> None:
+        """기온 일부 누락 시 문장이 깨지지 않아야 한다."""
+        fc = self._fc(condition_ko="구름 많음", current_temp_c=None, max_temp_c=None)
+        ans = build_morning_weather_sentence_ko(fc)
+        self.assertIn("분당은 구름이 많고", ans)
+        self.assertIn("비 소식은 없습니다.", ans)
+        self.assertNotIn("None", ans)
+
+    def test_fetch_morning_briefing_weather_success(self) -> None:
+        """날씨 조회 성공: 날짜 + 날씨 브리핑, 기본 지역은 분당."""
+        seen: list[str] = []
+
+        def fake_fetch(loc_q: str, day_offset: int, **kwargs) -> WeatherForecast:
+            seen.append(loc_q)
+            return self._fc(condition_ko="맑음", current_temp_c=-2.0, max_temp_c=5.0)
+
+        kst = timezone(timedelta(hours=9))
+        now = datetime(2026, 12, 21, 8, 0, tzinfo=kst)
+        ans = fetch_morning_briefing_ko("분당", now_kst=now, fetcher=fake_fetch)
+        self.assertIn("오늘은 12월 21일 월요일입니다.", ans)
+        self.assertIn("분당은 맑고", ans)
+        self.assertIn("비 소식은 없습니다.", ans)
+        self.assertEqual(seen, ["분당"])
+
+    def test_fetch_morning_briefing_weather_failure_returns_date_only(self) -> None:
+        """날씨 조회 실패: 날씨 문장을 빼고 날짜만 말하며 인사 자체는 실패하지 않는다."""
+
+        def failing_fetch(*args, **kwargs) -> WeatherForecast:
+            raise RuntimeError("KMA down")
+
+        kst = timezone(timedelta(hours=9))
+        now = datetime(2026, 12, 21, 8, 0, tzinfo=kst)
+        ans = fetch_morning_briefing_ko("분당", now_kst=now, fetcher=failing_fetch)
+        self.assertEqual(ans, "오늘은 12월 21일 월요일입니다.")
+
+    def test_greeting_includes_weather_briefing_on_success(self) -> None:
+        """날씨 성공 시 인사 발화 텍스트에 날씨 브리핑이 이어져야 한다."""
+        briefing = (
+            "오늘은 12월 21일 월요일입니다. "
+            "분당은 맑고 현재 영하 2도, 낮 최고 5도입니다. 비 소식은 없습니다."
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            h = GreetingHarness(
+                Path(tmp),
+                _dt(2026, 12, 21, 8, 0),
+                briefing_override=briefing,
+            )
+            try:
+                h.announce()
+                self.assertTrue(h.greeted)
+                self.assertEqual(
+                    h.spoken_texts,
+                    [f"안녕하세요, 포코박스 {UI_VERSION}입니다. {briefing}"],
+                )
+                self.assertEqual(h.last_greeting_date, "2026-12-21")
+            finally:
+                h.cleanup()
+
+    def test_greeting_date_only_when_weather_fails(self) -> None:
+        """날씨 실패 시 인사에는 날짜만 포함되며(날씨 문장 제외) 발화는 이뤄져야 한다."""
+        briefing = "오늘은 12월 21일 월요일입니다."
+        with tempfile.TemporaryDirectory() as tmp:
+            h = GreetingHarness(
+                Path(tmp),
+                _dt(2026, 12, 21, 8, 0),
+                briefing_override=briefing,
+            )
+            try:
+                h.announce()
+                self.assertTrue(h.greeted)
+                self.assertEqual(
+                    h.spoken_texts,
+                    [f"안녕하세요, 포코박스 {UI_VERSION}입니다. {briefing}"],
+                )
+                self.assertNotIn("날씨", h.spoken_texts[0])
+                self.assertNotIn("분당", h.spoken_texts[0])
             finally:
                 h.cleanup()
 

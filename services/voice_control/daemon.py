@@ -76,7 +76,7 @@ from voice_control.tts import (  # noqa: E402
     speak_segments,
     speak_text,
 )
-from voice_control.weather import get_default_location  # noqa: E402
+from voice_control.weather import fetch_morning_briefing_ko, get_default_location  # noqa: E402
 from voice_control.youtube import (  # noqa: E402
     YouTubePlaybackManager,
     evict_youtube_media_cache,
@@ -1793,15 +1793,22 @@ class VoiceController:
         self._save_voice_prefs()
 
     def _speak_greeting_now(self) -> None:
-        """Speak the startup greeting immediately and record it as handled."""
+        """Speak the startup greeting immediately followed by a short morning
+        briefing (date + Bundang weather), then record it as handled.
+
+        Weather lookup is best-effort: on failure/timeout only the date is
+        spoken, so the greeting itself never fails.
+        """
         greeting = f"안녕하세요, 포코박스 {UI_VERSION}입니다."
+        briefing = fetch_morning_briefing_ko("분당", now_kst=self._now_kst())
+        full_text = f"{greeting} {briefing}"
         try:
-            self.events.publish({"type": "transcript", "text": f"🔊 {greeting}", "wake": False, "ts": time.time()})
-            self._speak_answer(greeting, keep_awake_after_sec=5.0)
+            self.events.publish({"type": "transcript", "text": f"🔊 {full_text}", "wake": False, "ts": time.time()})
+            self._speak_answer(full_text, keep_awake_after_sec=5.0)
             # Mark as handled regardless of speak success so a failed TTS does not
             # cause repeated retry attempts later the same day.
             self._record_greeting_handled()
-            log.info("Startup greeting spoken: %s", greeting)
+            log.info("Startup greeting + briefing spoken: %s", full_text)
         except Exception as exc:
             log.warning("Startup greeting failed: %s", exc)
 

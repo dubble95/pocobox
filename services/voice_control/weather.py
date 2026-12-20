@@ -764,6 +764,73 @@ def _ko_subject_particle(word: str) -> str:
     return "가"
 
 
+# 한국어 요일 이름 (datetime.weekday()는 월=0 .. 일=6)
+_KO_WEEKDAYS = ["월요일", "화요일", "수요일", "목요일", "금요일", "토요일", "일요일"]
+
+# 아침 브리핑에 사용할 고정 지역: 기본 지역(POCOBOX_LOCATION_NAME)이 서울로
+# 설정돼 있어 브리핑은 사용자가 요청한 분당을 명시적으로 조회한다.
+_BRIEFING_LOCATION = "분당"
+_BRIEFING_WEATHER_TIMEOUT_SEC = 5.0
+
+
+def build_date_sentence_ko(now_kst: datetime.datetime) -> str:
+    """'오늘은 12월 21일 월요일입니다.' 형태의 한국어 날짜 문장을 반환한다."""
+    weekday = _KO_WEEKDAYS[now_kst.weekday()]
+    return f"오늘은 {now_kst.month}월 {now_kst.day}일 {weekday}입니다."
+
+
+def build_morning_weather_sentence_ko(fc: WeatherForecast) -> str:
+    """WeatherForecast를 아침 브리핑용 짧은 한국어 날씨 문장으로 바꾼다.
+
+    예: "분당은 맑고 현재 영하 2도, 낮 최고 5도입니다. 비 소식은 없습니다."
+    기온 정보가 일부 누락돼도 문장이 깨지지 않게 여유 있게 구성한다.
+    """
+    topic = f"{fc.location_name}{_ko_topic_particle(fc.location_name)}"
+    condition = _ko_condition_now(fc.condition_ko)
+
+    temp_parts: list[str] = []
+    if fc.current_temp_c is not None:
+        temp_parts.append(f"현재 {_fmt_temp_ko(fc.current_temp_c)}")
+    if fc.max_temp_c is not None:
+        temp_parts.append(f"낮 최고 {_fmt_temp_ko(fc.max_temp_c)}")
+
+    if temp_parts:
+        s1 = f"{topic} {condition} {', '.join(temp_parts)}입니다."
+    else:
+        s1 = f"{topic} {condition}입니다."
+
+    if fc.has_precip_now or fc.has_precip_expected:
+        kind = fc.precip_kind_ko or "비"
+        s2 = f"{kind} 소식이 있습니다."
+    else:
+        s2 = "비 소식은 없습니다."
+
+    return f"{s1} {s2}"
+
+
+def fetch_morning_briefing_ko(
+    location_query: str = _BRIEFING_LOCATION,
+    *,
+    now_kst: datetime.datetime | None = None,
+    timeout: float = _BRIEFING_WEATHER_TIMEOUT_SEC,
+    fetcher: Callable[..., WeatherForecast] = fetch_weather,
+) -> str:
+    """아침 브리핑 전체 문장(날짜 + 날씨)을 반환한다.
+
+    날씨 조회가 실패하거나 타임아웃하면 날씨 문장을 빼고 날짜만 반환하므로
+    인사 자체가 실패하지 않는다.
+    """
+    now = now_kst or datetime.datetime.now(_KST)
+    date_str = build_date_sentence_ko(now)
+    try:
+        fc = fetcher(location_query, day_offset=0, timeout=timeout, now_kst=now)
+        weather_str = build_morning_weather_sentence_ko(fc)
+        return f"{date_str} {weather_str}"
+    except Exception as exc:  # 날씨 실패가 인사를 망치지 않게 반드시 잡는다.
+        log.warning("Morning briefing weather fetch failed for %s: %s", location_query, exc)
+        return date_str
+
+
 def _ko_condition_now(wf: str) -> str:
     mapping = {
         "맑음": "맑고",
