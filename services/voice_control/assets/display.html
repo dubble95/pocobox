@@ -807,6 +807,9 @@
   let ytRetryAwaitingPlayback = false;
   let ytResumeAtSec = 0;
   let ytViewerBlocked = false;
+  // closeYouTube() 호출 후 refresh()가 유튜브를 자동 재시작하지 않도록 하는 보호 시간(ms).
+  // stop 명령을 데몬이 처리할 때까지의 경합을 방지한다.
+  let ytCloseLockUntil = 0;
 
   function isYtVideo() {
     return ytVideoMode && !!ytVideoEl;
@@ -1432,6 +1435,7 @@
   function closeYouTube(e, notify) {
     if (e) e.stopPropagation();
     ytActive = false;
+    ytCloseLockUntil = Date.now() + 1500;  // 1.5초간 refresh() 자동 재시작 차단
     ytRepeatOne = false;
     clearTimeout(ytControlsTimer);
     ytDirectErrorCount = 0;
@@ -2002,7 +2006,7 @@
         if (ytActive) updateYtUi();
       }
 
-      if (s.youtube && s.youtube.active && !ytActive && (IS_KIOSK || !ytViewerBlocked)) {
+      if (s.youtube && s.youtube.active && !ytActive && Date.now() >= ytCloseLockUntil && (IS_KIOSK || !ytViewerBlocked)) {
         if (s.youtube.videos && s.youtube.videos.length > 0) {
           startYouTubePlayback(s.youtube.videos, s.youtube.index || 0, s.youtube.query || "kpop", s.youtube.volume, s.youtube.repeat_one);
         } else if (s.youtube.current) {
