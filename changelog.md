@@ -2,6 +2,11 @@
 
 PocoBox의 완료된 작업 기록입니다.
 
+## 2026-12-20
+
+- [x] [완료 2026-12-20] TODO-2026-12-17 (M01) pocobox-stt 메모리 증가 조사 종결 — 15분 주기 샘플러 58.1시간 데이터(233샘플, 2026-12-17T13:43Z→2026-12-19T23:51Z)에서 일별 평균 RSS 872→521→646MB, 전체 OLS 기울기 -72.1MB/일(음의 값), 최근 24시간 604–659MB(스프레드 55MB)로 단조 증가 없음. 일별 변동이 CPU 활동량(127/61/115코어-분)과 같은 방향으로 등락해 '활동 연동 변동' 결론 확정. 사전 등록 종결 조건(무한 증가 시에만 `MALLOC_ARENA_MAX=2`/주기 재시작 검토) 미충족 → 컨테이너 설정·재생성 변경 없음. 측정 완료된 `pocobox-stt-rss-sampler.timer`는 비활성화(`disabled` 확인)하고 CSV·스크립트는 기록/재개용으로 보존. 코드 변경 없음, 상세는 `docs/reports/pipeline-research-2026-12-20.md` §4. 전체 오프라인 359건 OK(skip 3).
+- [x] [완료 2026-12-20] 정례 파이프라인 조사 — 업스트림 전원 현행 유지 확인(sherpa-onnx 2.0.4·yt-dlp 2026.12.12·edge-tts 7.4.2 기각 이력·LMS digest 일치·squeezelite/Vosk/RNNoise 무변화·Firefox ESR 153.9 미배포). 실기기 이상 없음(24h journal 신규 오류 0, /health ok, 서비스 4종 active). 적용할 명백한 개선 없음. `docs/reports/pipeline-research-2026-12-20.md`.
+
 ## 2026-12-17
 
 - [x] [완료 2026-12-17] Muse용 Tailscale 연동 — 실기기에 Alpine `tailscale` 1.98.10을 설치하고 `tailscaled.service`를 부팅 자동 시작·즉시 실행으로 활성화했다. `infra/system/setup-tailscale.sh`를 추가해 배포 시 미설치 패키지 설치와 서비스 활성화를 멱등 수행하고, 이미 로그인된 설정은 보존하며 미로그인 시 인증 URL만 안내하고 핵심 배포를 계속하도록 했다. subnet router·exit node·Funnel은 켜지 않았고 기존 nftables의 `8765/TCP` 허용을 tailnet에서도 그대로 사용한다. 운영 문서에 Muse 연동, 로그인, ACL 최소 허용, 비활성화 방법을 기록했다. 셸 문법 검사와 전체 오프라인 352건 OK(skip 3), 설치 전후 `/health` ok·LMS 연결·`/display`·`/dashboard` 200을 확인했다.
