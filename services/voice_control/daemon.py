@@ -380,6 +380,17 @@ class VoiceController:
         self._display_wake_until = 0.0
         self._last_nokey_warn = 0.0
         self.last_result: dict[str, Any] | None = None
+
+        # YouTube playback position tracking (seconds) for now_playing.time.
+        # The display kiosk is authoritative: it reports media currentTime via
+        # /youtube/control "sync". When no report exists (or before the first
+        # report), the position is estimated as elapsed time from playback
+        # start and frozen while paused. The position resets to 0 when the
+        # track changes or when one-track-repeat restarts the current track.
+        self._yt_position_sec: float = 0.0
+        self._yt_position_ts: float = time.monotonic()
+        self._yt_playing_when_observed: bool = False
+        self._yt_current_id: str | None = None
         self.conversation_context = ConversationContext(expiry_sec=45.0)
 
         self.continuous_listener: ContinuousVoiceListener | None = None
@@ -2317,6 +2328,45 @@ class VoiceController:
             "videos": list(self.youtube_lms_videos),
         }
 
+    def apply_youtube_sync(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Apply a /youtube/control "sync" payload from the display kiosk.
+
+        The kiosk is authoritative for the media currentTime. The daemon stores
+        it as the observed playback position (used for now_playing.time) and
+        falls back to elapsed-from-start when no report is available. Track
+        changes reported via index reset the position to 0.
+        """
+        if "videos" in data and isinstance(data["videos"], list) and data["videos"]:
+            self.youtube.queue = list(data["videos"])
+        if "query" in data:
+            self.youtube.query = str(data["query"])
+        if "active" in data:
+            self.youtube.active = bool(data["active"])
+        if "playing" in data:
+            self._yt_flush_position(playing=bool(data["playing"]))
+            self.youtube.set_playing(bool(data["playing"]))
+        if "volume" in data:
+            try:
+                self.youtube.volume = max(0, min(100, int(data["volume"])))
+            except (TypeError, ValueError):
+                pass
+        if "currentTime" in data and self.youtube.active:
+            try:
+                self._yt_set_position(max(0.0, float(data["currentTime"])), playing=self.youtube.playing)
+            except (TypeError, ValueError):
+                pass
+        idx = data.get("index")
+        if idx is not None:
+            try:
+                self.youtube.set_index(int(idx))
+            except Exception:
+                pass
+        # New track reported by the kiosk -> restart the position at 0.
+        if self._yt_current_video_id() != self._yt_current_id:
+            self._yt_current_id = self._yt_current_video_id()
+            self._yt_reset_position()
+        return {"ok": True, "state": self.youtube.to_dict()}
+
     def _append_youtube_lms_videos(self, player_id: str, videos: list[dict[str, Any]], generation: int) -> int:
         added = 0
         for item in videos:
@@ -2659,6 +2709,9 @@ class VoiceController:
             if dry_run:
                 return ExecutionResult(ok=True, action=act, message="유튜브 한 곡 반복 확인(dry-run)")
             self.youtube.set_repeat_one(enabled)
+            if enabled:
+                # 한 곡 반복은 현재 곡을 처음부터 다시 재생하므로 재생 위치를 0으로 리셋한다.
+                self._yt_reset_position()
             self.events.publish({"type": "youtube_cmd", "cmd": "repeat_one", "enabled": enabled, "ts": time.time()})
             message = "현재 유튜브 영상을 계속 반복합니다." if enabled else "한 곡 반복을 해제했습니다."
             return ExecutionResult(
@@ -2698,6 +2751,7 @@ class VoiceController:
         if act == IntentAction.PAUSE:
             if dry_run:
                 return ExecutionResult(ok=True, action=act, message="유튜브 일시정지 확인(dry-run)")
+            self._yt_flush_position(playing=False)
             self.youtube.set_playing(False)
             self.events.publish({"type": "youtube_cmd", "cmd": "pause", "ts": time.time()})
             return ExecutionResult(ok=True, action=act, message="유튜브 영상을 일시정지했습니다.")
@@ -2705,6 +2759,7 @@ class VoiceController:
         if act == IntentAction.RESUME:
             if dry_run:
                 return ExecutionResult(ok=True, action=act, message="유튜브 이어재생 확인(dry-run)")
+            self._yt_flush_position(playing=True)
             self.youtube.set_playing(True)
             self.events.publish({"type": "youtube_cmd", "cmd": "play", "ts": time.time()})
             return ExecutionResult(ok=True, action=act, message="유튜브 영상을 다시 재생합니다.")
@@ -2739,6 +2794,50 @@ class VoiceController:
 
         return ExecutionResult(ok=False, action=act, message="지원하지 않는 유튜브 명령입니다.")
 
+    def _yt_current_video_id(self) -> str:
+        cur = self.youtube.current_video() or {}
+        return str(cur.get("id") or "")
+
+    def _yt_position_elapsed(self) -> float:
+        """Estimated playback position (sec) for the current YouTube track.
+
+        Advances from the last observed position only while the player was
+        observed playing; otherwise the position stays frozen so pause
+        intervals are excluded from now_playing.time.
+        """
+        now = time.monotonic()
+        if self._yt_playing_when_observed:
+            return self._yt_position_sec + (now - self._yt_position_ts)
+        return self._yt_position_sec
+
+    def _yt_flush_position(self, playing: bool | None = None) -> None:
+        """Freeze the observed position at the current estimate.
+
+        ``playing``, when given, is the player state to record after the flush
+        (pause/resume toggle the manager separately).
+        """
+        self._yt_position_sec = self._yt_position_elapsed()
+        self._yt_position_ts = time.monotonic()
+        self._yt_playing_when_observed = bool(self.youtube.playing if playing is None else playing)
+
+    def _yt_reset_position(self) -> None:
+        """Restart the current track at position 0 (track change / repeat_one restart)."""
+        self._yt_position_sec = 0.0
+        self._yt_position_ts = time.monotonic()
+        self._yt_playing_when_observed = bool(self.youtube.playing)
+
+    def _yt_set_position(self, sec: float, playing: bool) -> None:
+        """Store an externally observed playback position (clamped to duration)."""
+        cur = self.youtube.current_video() or {}
+        duration = float(cur.get("duration", 0) or 0)
+        sec = max(0.0, float(sec))
+        if duration > 0:
+            sec = min(sec, duration)
+        self._yt_position_sec = sec
+        self._yt_position_ts = time.monotonic()
+        self._yt_playing_when_observed = bool(playing)
+        self._yt_current_id = str(cur.get("id") or "")
+
     def _youtube_now_playing(self) -> dict[str, Any]:
         cur = self.youtube.current_video() or {}
         title = str(cur.get("title") or "YouTube 동영상").strip()
@@ -2749,6 +2848,16 @@ class VoiceController:
         if not thumb and vid:
             thumb = f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
         mode = "play" if self.youtube.playing else "pause"
+        duration = float(cur.get("duration", 0) or 0)
+
+        # 곡이 바뀌면(한 곡 반복 재시작 포함) 재생 위치를 0으로 리셋한다.
+        if vid != self._yt_current_id:
+            self._yt_current_id = vid
+            self._yt_reset_position()
+        elapsed = self._yt_position_elapsed()
+        if duration > 0:
+            elapsed = min(elapsed, duration)
+        elapsed = max(0.0, elapsed)
         return {
             "player_id": "youtube",
             "player_name": "YouTube",
@@ -2758,8 +2867,8 @@ class VoiceController:
             "digital_volume_control": 1,
             "use_volume_control": 1,
             "playlist_tracks": len(self.youtube.queue),
-            "time": 0.0,
-            "duration": float(cur.get("duration", 0) or 0),
+            "time": elapsed,
+            "duration": duration,
             "title": title,
             "artist": artist,
             "album": album,
@@ -3643,26 +3752,7 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
                     self._send_json(200, {"ok": True, "sink": sink})
                     return
                 if act == "sync":
-                    if "videos" in data and isinstance(data["videos"], list) and data["videos"]:
-                        controller.youtube.queue = list(data["videos"])
-                    if "query" in data:
-                        controller.youtube.query = str(data["query"])
-                    if "active" in data:
-                        controller.youtube.active = bool(data["active"])
-                    if "playing" in data:
-                        controller.youtube.set_playing(bool(data["playing"]))
-                    if "volume" in data:
-                        try:
-                            controller.youtube.volume = max(0, min(100, int(data["volume"])))
-                        except (TypeError, ValueError):
-                            pass
-                    idx = data.get("index")
-                    if idx is not None:
-                        try:
-                            controller.youtube.set_index(int(idx))
-                        except Exception:
-                            pass
-                    self._send_json(200, {"ok": True, "state": controller.youtube.to_dict()})
+                    self._send_json(200, controller.apply_youtube_sync(data))
                     return
                 if act == "load":
                     controller.route_youtube_to_dac_if_available()

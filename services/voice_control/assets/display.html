@@ -939,21 +939,21 @@
         body: JSON.stringify({ action: "ensure_dac" })
       }).catch(() => {});
       if (IS_KIOSK) {
-        notifyYtControl("sync", {
+        notifyYtControl("sync", Object.assign({
           active: true,
           playing: true,
           index: ytIndex,
           volume: ytVolume,
           query: cur.url || ("https://www.youtube.com/watch?v=" + cur.id),
           videos: ytQueue
-        });
+        }, ytSyncCurrentTime()));
       }
       const playBtn = document.getElementById("ytPlayBtn");
       if (playBtn) playBtn.textContent = "⏸";
       updateYtUi();
     });
     v.addEventListener("pause", () => {
-      if (IS_KIOSK) notifyYtControl("sync", { active: true, playing: false, index: ytIndex });
+      if (IS_KIOSK) notifyYtControl("sync", Object.assign({ active: true, playing: false, index: ytIndex }, ytSyncCurrentTime()));
       const playBtn = document.getElementById("ytPlayBtn");
       if (playBtn) playBtn.textContent = "▶";
     });
@@ -1298,14 +1298,14 @@
     updateYtUi();
     resetYtControlsTimer();
     showYtTapBadge("▶");
-    notifyYtControl("sync", {
+    notifyYtControl("sync", Object.assign({
       active: true,
       playing: true,
       index: ytIndex,
       volume: ytVolume,
       query: ytCategory || query,
       videos: ytQueue
-    });
+    }, ytSyncCurrentTime()));
 
     // Pause LMS local state
     playbackState.mode = "pause";
@@ -1344,7 +1344,7 @@
     if (icon) showYtTapBadge(icon);
     updateYtUi();
     resetYtControlsTimer();
-    if (notify !== false) notifyYtControl("sync", { index: ytIndex, volume: ytVolume });
+    if (notify !== false) notifyYtControl("sync", Object.assign({ index: ytIndex, volume: ytVolume }, ytSyncCurrentTime()));
   }
 
   function ytNext(e, notify) {
@@ -1365,13 +1365,13 @@
       showYtTapBadge(delta > 0 ? "🔊" : (ytVolume === 0 ? "🔇" : "🔉"));
       updateYtUi();
       resetYtControlsTimer();
-      notifyYtControl("sync", { volume: ytVolume });
+      notifyYtControl("sync", Object.assign({ volume: ytVolume }, ytSyncCurrentTime()));
       return;
     }
     showYtTapBadge(delta > 0 ? "🔊" : (ytVolume === 0 ? "🔇" : "🔉"));
     updateYtUi();
     resetYtControlsTimer();
-    notifyYtControl("sync", { volume: ytVolume });
+    notifyYtControl("sync", Object.assign({ volume: ytVolume }, ytSyncCurrentTime()));
   }
 
   function ytToggle(e) {
@@ -1459,6 +1459,12 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)
     }).catch(() => {});
+  }
+
+  // 키오스크가 보고하는 현재 재생 위치(초). /youtube/control "sync" 페이로드에
+  // 실려 데몬의 now_playing.time 산출에 우선적으로 사용된다.
+  function ytSyncCurrentTime() {
+    return isYtVideo() ? { currentTime: Number(ytVideoEl.currentTime.toFixed(1)) } : {};
   }
 
   function fmtTime(sec) {

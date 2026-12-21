@@ -1241,6 +1241,112 @@ class TestDaemonYouTubeEndpointsAndState(unittest.TestCase):
         self.assertEqual(st_stopped["now_playing"]["title"], "Test")
         self.assertNotEqual(st_stopped["now_playing"].get("player_name"), "YouTube")
 
+    def test_youtube_now_playing_time_tracks_play_pause_resume(self) -> None:
+        """now_playing.time advances while playing, freezes on pause, resumes from the freeze point."""
+        self.ctrl._yt_current_id = None  # test-isolated position state
+        sample_videos = [{"id": "vid1", "title": "Track 1", "duration": 1309}]
+        with mock.patch("voice_control.daemon.time.monotonic") as mock_mono:
+            mock_mono.return_value = 100.0
+            self.ctrl.youtube.load_queue(sample_videos, query="kpop", start_index=0)
+            self.assertTrue(self.ctrl.youtube.playing)
+
+            np = self.ctrl._youtube_now_playing()
+            self.assertEqual(np["time"], 0.0)
+            self.assertEqual(np["duration"], 1309)
+            # display_state에도 now_playing.time이 그대로 반영된다.
+            self.assertEqual(self.ctrl.display_state()["now_playing"]["time"], 0.0)
+
+            # 재생 중 10초 경과
+            mock_mono.return_value = 110.0
+            np = self.ctrl._youtube_now_playing()
+            self.assertEqual(np["time"], 10.0)
+
+            # 일시정지 시 위치가 고정되고(일시정지 구간은 빼고) 더 이상 증가하지 않는다.
+            self.ctrl.handle_youtube_intent(VoiceIntent(action=IntentAction.PAUSE))
+            mock_mono.return_value = 120.0
+            np = self.ctrl._youtube_now_playing()
+            self.assertEqual(np["mode"], "pause")
+            self.assertEqual(np["time"], 10.0)
+
+            # 이어재생 시 고정된 위치에서 계속 증가한다.
+            self.ctrl.handle_youtube_intent(VoiceIntent(action=IntentAction.RESUME))
+            mock_mono.return_value = 130.0
+            np = self.ctrl._youtube_now_playing()
+            self.assertEqual(np["mode"], "play")
+            self.assertEqual(np["time"], 20.0)
+
+    def test_youtube_now_playing_time_resets_on_track_change(self) -> None:
+        self.ctrl._yt_current_id = None  # test-isolated position state
+        sample_videos = [
+            {"id": "vid1", "title": "Track 1", "duration": 1309},
+            {"id": "vid2", "title": "Track 2", "duration": 500},
+        ]
+        with mock.patch("voice_control.daemon.time.monotonic") as mock_mono:
+            mock_mono.return_value = 100.0
+            self.ctrl.youtube.load_queue(sample_videos, query="kpop", start_index=0)
+            # 기준점 확보: vid1 재생 시작(위치 0, ts=100)
+            self.ctrl._youtube_now_playing()
+            mock_mono.return_value = 150.0
+            np = self.ctrl._youtube_now_playing()
+            self.assertEqual(np["time"], 50.0)  # vid1을 50초 재생
+            # 곡이 바뀌면 재생 위치가 0으로 리셋된다.
+            self.ctrl.handle_youtube_intent(VoiceIntent(action=IntentAction.NEXT))
+            np = self.ctrl._youtube_now_playing()
+            self.assertEqual(np["title"], "Track 2")
+            self.assertEqual(np["coverid"], "vid2")
+            self.assertEqual(np["time"], 0.0)
+
+            mock_mono.return_value = 200.0
+            np = self.ctrl._youtube_now_playing()
+            self.assertEqual(np["time"], 50.0)  # vid2를 리셋 후 50초 재생
+
+    def test_youtube_now_playing_time_resets_on_repeat_one(self) -> None:
+        self.ctrl._yt_current_id = None  # test-isolated position state
+        sample_videos = [{"id": "vid1", "title": "Track 1", "duration": 1309}]
+        with mock.patch("voice_control.daemon.time.monotonic") as mock_mono:
+            mock_mono.return_value = 100.0
+            self.ctrl.youtube.load_queue(sample_videos, query="kpop", start_index=0)
+            self.ctrl._youtube_now_playing()
+            mock_mono.return_value = 140.0
+            self.ctrl.handle_youtube_intent(VoiceIntent(action=IntentAction.PAUSE))
+            np = self.ctrl._youtube_now_playing()
+            self.assertEqual(np["time"], 40.0)  # 40초 재생 후 일시정지
+
+            # 한 곡 반복은 현재 곡을 처음부터 다시 재생하므로 위치를 0으로 리셋한다.
+            self.ctrl.handle_youtube_intent(VoiceIntent(action=IntentAction.REPEAT_ONE, enabled=True))
+            self.assertTrue(self.ctrl.youtube.repeat_one)
+            np = self.ctrl._youtube_now_playing()
+            self.assertEqual(np["time"], 0.0)
+            self.assertTrue(np["repeat_one"])
+
+            # 일시정지 상태이므로 0에서 그대로 유지된다.
+            mock_mono.return_value = 160.0
+            np = self.ctrl._youtube_now_playing()
+            self.assertEqual(np["time"], 0.0)
+
+    def test_youtube_now_playing_uses_kiosk_reported_current_time(self) -> None:
+        self.ctrl._yt_current_id = None  # test-isolated position state
+        sample_videos = [{"id": "vid1", "title": "Track 1", "duration": 1309}]
+        with mock.patch("voice_control.daemon.time.monotonic") as mock_mono:
+            mock_mono.return_value = 100.0
+            self.ctrl.youtube.load_queue(sample_videos, query="kpop", start_index=0)
+            self.ctrl._youtube_now_playing()  # _yt_current_id를 vid1로 고정
+
+            # 키오스크가 보고한 currentTime이 우선 적용된다.
+            self.ctrl.apply_youtube_sync({"currentTime": 123.4, "active": True, "playing": True, "index": 0})
+            np = self.ctrl._youtube_now_playing()
+            self.assertEqual(np["time"], 123.4)
+
+            # 보고값 기준에서 재생 중이면 경과가 누적된다.
+            mock_mono.return_value = 110.0
+            np = self.ctrl._youtube_now_playing()
+            self.assertEqual(np["time"], 133.4)
+
+            # 키오스크가 시크한 위치를 다시 보고하면 그대로 적용된다(앞으로/뒤로 모두).
+            self.ctrl.apply_youtube_sync({"currentTime": 50.0, "playing": True})
+            np = self.ctrl._youtube_now_playing()
+            self.assertEqual(np["time"], 50.0)
+
     def test_youtube_dashboard_display_controls(self) -> None:
         sample_videos = [
             {"id": "vid1", "title": "Song 1", "artist": "Artist 1"},
