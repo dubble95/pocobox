@@ -2,6 +2,11 @@
 
 PocoBox의 완료된 작업 기록입니다.
 
+## 2026-12-22
+
+- [x] [완료 2026-12-22] TODO-2026-12-09 (D10) Firefox ESR 153.9.0 보안 업데이트 — blocked 재확인 조건(마지막 확인 2026-12-15 경과 7일)이 충족되어 Alpine 공식 저장소를 다시 확인한 결과 v3.24/aarch64 커뮤니티에 firefox-esr 153.9.0-r0가 실제 배포됨(dl-cdn APKINDEX, 2026-12-22 확인, v3.25도 동일 버전). 실기기 postmarketOS v26.06(Alpine v3.24)에서 `sudo apk add --upgrade firefox-esr`로 153.8.0-r0→153.9.0-r0 업데이트(mfsa2026-138 high impact 수정 포함, 종속 sqlite·glib 등 12패키지 동반 갱신, 저장소 혼용·수동 tarball 설치 없음). kiosk는 greetd `/srv/pocobox/bin/pocobox-kiosk-start.sh`의 무한 재시작 루프 안에서 firefox-esr 프로세스만 종료해 새 버전으로 재기동했고(profile·userChrome·kiosk URL 유지), 재기동 후 `firefox-esr --version` 153.9.0esr·cage+firefox kiosk 프로세스 정상·`/display`·`/health` HTTP 200·pocobox-voice active·failed unit 0 확인. 기기 코드 변경 없음, 전체 오프라인 테스트 362건 OK(skip 3)로 기준선과 동일. 야간 자동화 전체 구간 내장 스피커 무음(speaker_volume 0, chime/TTS/command_ack false) 유지 후 원래 값 복원.
+- 정례 blocked 재확인(2026-12-22): V22 sherpa-onnx는 PyPI·GitHub 최신이 여전히 2.0.4(2026-12-09)라 blocked 유지. D13 OpenAI fallback은 `/health` openai_configured=false로 자격 증명 부재 재확인, blocked 유지. TODO-2026-12-15 (D14)는 ESR 153.9가 v3.24에 들어온 것이 확인됐으므로 OS 업그레이드 없이 v3.24 패키지 업데이트로 ESR 부분을 해소하고, v26.12 마이그레이션 자체는 부팅 복원 경로 검증 조건과 함께 deferred 유지. L02 llama.cpp v1.2.0 평가는 기기 온라인 조건 충족 상태로 별도 실험 단위 대기. 이번 실행에 신규 코드 적용 후보 없음 — 운영 상태: `/health` ok, pocobox-stt·voice·LMS active, ambient RMS 51–53, AEC3 활성, squeezelite는 2026-12-21 21:30부터 YouTube 재생 모드가 DAC를 소유하느라 설계대로 정지 중(voice 데몬이 YouTube 종료 시 복원 담당, 장애 아님).
+
 ## 2026-12-20
 
 - [x] [완료 2026-12-20] TTS 확인 응답을 실행보다 먼저 말하도록 변경 — `_execute_intent_with_ack`가 명령 확인 음성(TTS)을 `executor.execute()` 이후가 아닌 이전에 말하도록 순서를 바꿨다. 기존에는 유튜브 링크 재생 시 `resolve_youtube_media`+`fetch_youtube_autoplay` 등 느린 yt-dlp 스트림 해결이 모두 끝난 뒤에야 "로컬에서 재생할게요" 안내 음성이 나와 응답이 지연되는 문제가 있었다. 확인 문구는 의도만으로 구성되므로 스트림 데이터 없이도 즉시 말할 수 있고, 실행 실패 시에는 사후에 실패 안내를 말한다. 전체 오프라인 362건 OK(skip 3), 순서 변경에 따른 기존 테스트 1건 기대값 수정.
