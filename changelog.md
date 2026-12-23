@@ -2,6 +2,13 @@
 
 PocoBox의 완료된 작업 기록입니다.
 
+## 2026-12-24
+
+- 정례 파이프라인 조사·지표 점검 — 이번 실행에서도 적용할 명백한 개선 없음, 코드 변경·배포·커밋 없음. 지표(어제 2026-12-23 실행 대비): `/health` ok·ui_version 313 동일, pocobox-stt Up 6d·LMS Up 10d·voice·dac-autoplay·pulseaudio active, ambient RMS 50–53로 동일 범위, 최근 명령 STT 267ms(sensevoice+rule, 어제 p50 224–240ms와 동일 권역), 최근 24h voice journal 신규 오류 0(12-22 YouTube 403/502 경고는 기존 건), Gemini 일일 호출 0/150, 메모리 used 3.3GB·swap 2.3GB로 안정. squeezelite는 2026-12-23 09:51 YouTube 세션 종료 후 정지 상태로, LMS players가 비어 있지만 지연 복원 설계(다음 LMS 재생 명령 시 `_ensure_squeezelite_running`이 DAC 반납·squeezelite 기동)에 따른 것으로 12-17 사례와 동일한 장애 아님 상태.
+- 개선 후보 조사(소셜 1채널 + 1차 자료): Hacker News(Algolia API)에서 최근 7일 sherpa-onnx·SenseVoice·wake word·on-device AI·TTS/ASR 관련 신규 화제 없음(Reddit JSON 검색은 403으로 접근 불가). 1차 자료 스위프: sherpa-onnx PyPI·GitHub 태그 모두 2.0.4 유지(v2.0.5 없음 → TODO-2026-12-11 (V22) blocked 조건 변화 없음), edge-tts 7.4.2·Vosk 0.3.50 변화 없음, llama.cpp는 b13663–b13665 nightly 커밋뿐 안정 태그 신규 없음(v1.2.0은 12-23 paired A/B 기각 확정). 신규 후보 미발견으로 todos.md 등록 변경 없음.
+- 정례 blocked 재확인 판단(2026-12-24): V22 sherpa-onnx(마지막 확인 2026-12-22)·D14 pmOS v26.12(2026-12-22)·D13 OpenAI fallback(`/health` openai_configured=false, 2026-12-23 재확인)은 모두 7일 미경과로 재확인 생략. TODO-2026-12-15 (D16) Gemini 3.5 Flash-Lite 재평가는 이전 실행에서 위임·진행 중인 항목으로 중복 실행하지 않음.
+- 야간 자동화 전체 구간 무음 유지: `/display/state`의 원래 voice 설정이 이미 무음(speaker_volume 0, enable_chime/enable_tts/enable_command_ack false)이라 저장 후 값 변경 없이 그대로 유지했고, 복원 절차 불필요(변경 이력 없음). 전체 오프라인 테스트 기준선 398건 OK(skip 3). 당일 완료 기록(`/tmp/pocobox-daily-last-success` = 2026-12-24) 후 종료.
+
 ## 2026-12-23
 
 - [x] [완료 2026-12-23] TODO-2026-12-18 (L02) llama.cpp v1.2.0 업그레이드 paired A/B 평가 — **기각(측정 완료, 프로덕션 변경 0)**. 실기기에서 v1.2.0 릴리스 커밋 `7b923e6`(shallow clone으로 HEAD 일치 확인, ggml 1.3.0)을 gcc 15.2.0/cmake 4.2.3으로 네이티브 CPU 빌드(`GGML_NATIVE=ON`, 산출물은 tmpfs가 아닌 `/srv/pocobox/build/llama.cpp-v1.2.0/build-cpu/bin`에 보존)하고, 운영과 동일 모델(qwen2.5-0.5b Q4_K_M)·동일 플래그로 임시 포트 서버를 띄워 기존 paired A/B 스크립트(2라운드×25 케이스, temp 0, 운영 시스템 프롬프트·GBNF 문법 동일)를 3회 수행했다. 가설: "v1.2.0 교체 시 정확도 유지·지연 개선". 사전 판정 기준: 정확도 회귀 없음 + p50 +5% 이내 + RSS ±10% + 3.5s 타임아웃 준수. 결과: ① 정확도 34/50 동일(FA auto, 미스매치 16건 집합 완전 일치), ② p50 2,266ms vs 운영 2,290ms(동등), ③ p95 3,756ms vs 3,119~3,134ms(+20%, 3회 반복 일관)로 3.5s 타임아웃을 p95에서 초과, max 18.8~21.2s 아웃라이어(운영 4.1~4.4s), ④ RSS 604~610MB vs 443MB(+36%, Pss_Anon 262MB vs 31MB), ⑤ `-fa off` 변형은 정확도 32/50으로 감소. 측정 가능한 이득 전무하고 꼬리 지연·RAM만 악화되어 운영 llama.cpp b9564(Alpine 패키지 0.0.9564-r0)를 유지하기로 판정했다. 참고: A/B 양측 모두 voice 데몬 background_verifier의 상시 SLM 호출과 간섭하며 측정되었다(양쪽 동일 조건). 다음 실행이 동일 실험을 반복하지 않도록 본 기록으로 L02 v1.2.0 채택 시도는 종결하며, LFM3 등 신규 아키텍처 평가는 todos.md의 blocked 항목으로 유지한다(빌드 환경 보존됨).
