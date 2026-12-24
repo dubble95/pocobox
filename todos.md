@@ -1,5 +1,9 @@
 # TODO
 
+## 2026-12-24 후속 실험
+
+- TODO-2026-12-24 (V27): 한국어 ASR 66개 모델 재측정(HF blog xbuzz, Zeroth 457문장 CER, RTX 4090) 검토 결과, 상위권은 Whisper 한국어 파인튜닝(medium/large급)이라 POCO F1 실시간 명령 인식에는 부적합. 후보는 whisper 계열 소형 한국어 파인튜닝 모델의 sherpa-onnx 변환 가능 여부와 실기기 지연/RSS 확인으로 한정한다. 평가 시 in-domain(Zeroth 학습) 모델 점수 부풀림을 분리하는 방법론을 A/B에 적용한다. 출처: https://huggingface.co/blog/xbuzz/korean-asr-66-models-remeasured (2026-12-24 확인, 사용자 지시로 등록). SenseVoice 운영 구성은 변경하지 않는다.
+
 ## 2026-12-18 LLM 기술 리서치 후속
 
 - TODO-2026-12-18 (L02): llama.cpp v1.2.0 업그레이드 평가 — 2026-12-23 paired A/B로 기각(changelog 참조). 실기기 b9564 대비 대폭 최신으로, `pocobox-llama.service` 주석대로 LFM3(arch=lfm3) 등 신규 아키텍처 활성화의 전제 조건이다. Alpine aarch64 네이티브 빌드·SHA256 고정·회귀 검증(의도 파싱 paired A/B + 지연/RSS)이 필요하므로 별도 실험 단위로 진행한다. 출처: https://github.com/ggml-org/llama.cpp/releases/tag/v1.2.0 (2026-12-18 확인). 관련 측정: Qwen3-0.6B 교체는 정확도 +12%p이나 p50 4.27s로 timeout(3.5s) 초과 기각(`docs/reports/pipeline-research-2026-12-18-llm.md` §4), 모델 파일은 `/srv/pocobox/models/qwen3-0.6b-q4_k_m.gguf`에 보존됨. — 2026-12-19 시도: v1.2.0 릴리스 존재 재확인했으나 실기기 미접속(mDNS 해석 실패, SSH 172.30.1.17:22 타임아웃)으로 빌드·paired A/B 재시도 불가 — **blocked 유지**, 기기 복구 후 진행. — 2026-12-19 22:40 KST 기기 복구 확인(SSH·/health 정상): 실행 조건 충족, 다음 실행 세션에서 진행.
