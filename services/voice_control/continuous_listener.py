@@ -313,7 +313,11 @@ class ContinuousVoiceListener:
             min(500, int(os.environ.get("VOICE_AEC3_DELAY_MS", str(self.aec3.delay_ms if self.aec3 else 150)))),
         )
         self.delay_estimator = (
-            AdaptiveDelayEstimator(default_delay_ms=self.aec3_delay_ms)
+            AdaptiveDelayEstimator(
+                default_delay_ms=self.aec3_delay_ms,
+                min_hold_sec=float(os.environ.get("VOICE_AEC3_MIN_HOLD_SEC", "3.0")),
+                min_delta_ms=int(os.environ.get("VOICE_AEC3_MIN_DELTA_MS", "10")),
+            )
             if (self.aec3_adaptive_delay and self.aec3 is not None and self.aec3.available)
             else None
         )
@@ -503,6 +507,12 @@ class ContinuousVoiceListener:
 
     def status_dict(self) -> dict:
         now = time.monotonic()
+        pulse_ref = self.pulse_ref.status_dict() if self.pulse_ref else None
+        vis_ref = self.vis_client.reference_status() if self.vis_client else None
+        audio_degraded = bool(
+            (pulse_ref and pulse_ref.get("degraded"))
+            or (vis_ref and vis_ref.get("degraded"))
+        )
         return {
             "continuous_listen": self._thread is not None and self._thread.is_alive(),
             "listening_state": self.state,
@@ -524,10 +534,11 @@ class ContinuousVoiceListener:
             "aec3_reduction_db": round(self.aec3.echo_reduction_db, 1) if self.aec3 else 0.0,
             "aec3_delay_ms": self.aec3.delay_ms if self.aec3 else self.aec3_delay_ms,
             "aec3_adaptive_delay": self.delay_estimator.status_dict() if self.delay_estimator else None,
+            "audio_degraded": audio_degraded,
             "vis_connected": bool(self.vis_client and self.vis_client.connected),
             "vis_rate": self.vis_client.current_rate if self.vis_client else 0,
-            "vis_reference": self.vis_client.reference_status() if self.vis_client else None,
-            "pulse_reference": self.pulse_ref.status_dict() if self.pulse_ref else None,
+            "vis_reference": vis_ref,
+            "pulse_reference": pulse_ref,
             "bandpass_enabled": self.wake_bandpass is not None,
             "bandpass_range": f"{int(self.bandpass_low_hz)}-{int(self.bandpass_high_hz)}Hz",
             "rms_fallback_during_music": self.rms_fallback_during_music,

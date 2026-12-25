@@ -1043,7 +1043,7 @@ class TestVoiceDSPAndDucking(unittest.TestCase):
                 out.extend([a] * (160 * channels))
             return struct.pack(f"<{len(out)}h", *out)
 
-        est = AdaptiveDelayEstimator(default_delay_ms=150)
+        est = AdaptiveDelayEstimator(default_delay_ms=150, min_hold_sec=0.0)
         for ci in range(100):
             est.feed(make_chunk(ci, 12, 1), make_chunk(ci, 0, 2), ci * 0.02, "vis")
         self.assertAlmostEqual(est.current_delay_ms, 120, delta=10)
@@ -1216,6 +1216,180 @@ class TestVoiceDSPAndDucking(unittest.TestCase):
         # With stt_use_raw_bandpass=True, stt_pcm is processed through stt_bandpass directly from clean16
         # without being touched by AEC3
         self.assertIsNotNone(listener.stt_bandpass)
+        listener.stop()
+
+    # ── AEC3 adaptive-delay hysteresis (ticking prevention) ──────────────
+
+    def _make_delayed_chunks(self, rng: "random.Random", n_chunks: int, delay_frames: int, channels: int) -> list:
+        amps = [rng.randint(300, 8000) for _ in range(400)]
+        chunks = []
+        for ci in range(n_chunks):
+            out: list[int] = []
+            for j in range(channels):
+                idx = ci * 2 + j - delay_frames
+                a = amps[idx % len(amps)] if idx >= 0 else 0
+                out.extend([a] * 160)
+            chunks.append(struct.pack(f"<{len(out)}h", *out))
+        return chunks
+
+    def test_adaptive_delay_hysteresis_suppresses_small_flips(self) -> None:
+        """Changes below min_delta_ms are suppressed; delay stays at default."""
+        import random
+
+        rng = random.Random(1)
+        capture = self._make_delayed_chunks(rng, 200, 12, 1)
+        render = self._make_delayed_chunks(rng, 200, 0, 2)
+
+        # min_delta_ms=1000: no realistic estimate can exceed this, so every
+        # change is suppressed and the delay stays at the default.
+        est = AdaptiveDelayEstimator(
+            default_delay_ms=150,
+            min_delta_ms=1000,
+            min_hold_sec=0.0,
+            min_confidence=0.0,
+            min_prominence=0.0,
+        )
+        for ci in range(200):
+            est.feed(capture[ci], render[ci], ci * 0.02, "vis")
+        self.assertEqual(est.current_delay_ms, 150)
+        self.assertGreater(est.delay_suppressed_count, 0)
+
+    def test_adaptive_delay_hysteresis_applies_large_change(self) -> None:
+        """A change larger than min_delta_ms is applied despite hysteresis."""
+        import random
+
+        rng = random.Random(2)
+        capture = self._make_delayed_chunks(rng, 200, 50, 1)
+        render = self._make_delayed_chunks(rng, 200, 0, 2)
+
+        est = AdaptiveDelayEstimator(
+            default_delay_ms=150,
+            min_delta_ms=1,
+            min_hold_sec=0.0,
+            min_confidence=0.0,
+            min_prominence=0.0,
+        )
+        for ci in range(200):
+            est.feed(capture[ci], render[ci], ci * 0.02, "vis")
+        # A far-from-default delay produces a change well above min_delta_ms=1.
+        self.assertNotEqual(est.current_delay_ms, 150)
+        self.assertGreater(est.delay_change_count, 0)
+
+    def test_adaptive_delay_hysteresis_enforces_min_hold_sec(self) -> None:
+        """Even a confident large change is suppressed within min_hold_sec."""
+        import random
+
+        rng = random.Random(3)
+        capture = self._make_delayed_chunks(rng, 200, 50, 1)
+        render = self._make_delayed_chunks(rng, 200, 0, 2)
+
+        est = AdaptiveDelayEstimator(
+            default_delay_ms=150,
+            min_delta_ms=1,
+            min_hold_sec=10.0,
+            update_interval_sec=0.0,
+            min_confidence=0.0,
+            min_prominence=0.0,
+        )
+        # Feed enough to produce at least one applied change.
+        for ci in range(200):
+            est.feed(capture[ci], render[ci], ci * 0.02, "vis")
+        changes_after_feed = est.delay_change_count
+        # Simulate a recent change: set _last_update and _last_change_time so
+        # the hold window is active for the next feeds (all within 10s).
+        est._last_update = 1000.0
+        est._last_change_time = 1000.0
+        suppressed_before = est.delay_suppressed_count
+        for ci in range(200):
+            est.feed(capture[ci], render[ci], 1000.0 + ci * 0.01, "vis")
+        self.assertEqual(est.delay_change_count, changes_after_feed)
+        self.assertGreater(est.delay_suppressed_count, suppressed_before)
+
+    def test_adaptive_delay_hysteresis_status_dict(self) -> None:
+        est = AdaptiveDelayEstimator(default_delay_ms=150, min_delta_ms=5, min_hold_sec=3.0)
+        st = est.status_dict()
+        self.assertIn("delay_change_count", st)
+        self.assertIn("delay_suppressed_count", st)
+        self.assertIn("min_hold_sec", st)
+        self.assertIn("min_delta_ms", st)
+        self.assertEqual(st["min_hold_sec"], 3.0)
+        self.assertEqual(st["min_delta_ms"], 5)
+
+    # ── Pulse monitor reference restart backoff / upper limit ────────────
+
+    def test_pulse_monitor_reference_restart_backoff(self) -> None:
+        def fake_popen(cmd, **kwargs):
+            proc = mock.MagicMock()
+            proc.stdout.read.return_value = b""
+            return proc
+
+        client = PulseMonitorReferenceClient(
+            target_rate=16000,
+            source_name="alsa_output.usb-DAC.monitor",
+            max_restarts=3,
+            restart_backoff_sec=2.0,
+            _popen=fake_popen,
+        )
+        # First start succeeds.
+        self.assertTrue(client._start("alsa_output.usb-DAC.monitor"))
+        self.assertEqual(client.restarts, 1)
+
+        # Immediate re-start within backoff window should be suppressed.
+        self.assertFalse(client._start("alsa_output.usb-DAC.monitor"))
+        self.assertEqual(client.restarts, 1)
+
+        # After max_restarts, give up. Bypass backoff for restarts 2 and 3.
+        client._last_restart_time = 0.0
+        self.assertTrue(client._start("alsa_output.usb-DAC.monitor"))  # restart 2
+        client._last_restart_time = 0.0
+        self.assertTrue(client._start("alsa_output.usb-DAC.monitor"))  # restart 3
+        client._last_restart_time = 0.0
+        self.assertFalse(client._start("alsa_output.usb-DAC.monitor"))  # would be 4 > max_restarts=3
+        self.assertTrue(client.restart_give_up)
+        client.stop()
+
+    def test_pulse_monitor_reference_degraded_status(self) -> None:
+        client = PulseMonitorReferenceClient(target_rate=16000, source_name="alsa_output.usb-DAC.monitor")
+        client.fifo_underruns = 2000
+        st = client.status_dict()
+        self.assertTrue(st["degraded"])
+        self.assertFalse(st["restart_give_up"])
+
+        client.restart_give_up = True
+        st = client.status_dict()
+        self.assertTrue(st["degraded"])
+        self.assertTrue(st["restart_give_up"])
+
+    def test_continuous_listener_status_audio_degraded(self) -> None:
+        with mock.patch.dict(os.environ, {"VOICE_USE_AEC3": "0", "VOICE_USE_RNNOISE": "0"}):
+            listener = ContinuousVoiceListener(on_utterance=lambda b: None)
+
+        # Not degraded by default.
+        st = listener.status_dict()
+        self.assertFalse(st.get("audio_degraded", True))
+
+        # Simulate pulse reference degraded.
+        class _FakePulseRef:
+            def status_dict(self):
+                return {"active": False, "restarts": 50, "degraded": True}
+
+            def close(self):
+                pass
+
+        class _FakeVis:
+            connected = False
+            current_rate = 0
+
+            def reference_status(self):
+                return {"fifo_underruns": 0, "degraded": False}
+
+            def close(self):
+                pass
+
+        listener.pulse_ref = _FakePulseRef()  # type: ignore[assignment]
+        listener.vis_client = _FakeVis()  # type: ignore[assignment]
+        st = listener.status_dict()
+        self.assertTrue(st["audio_degraded"])
         listener.stop()
 
 

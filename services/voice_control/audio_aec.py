@@ -378,6 +378,11 @@ class SqueezeliteVisClient:
             "zero_padding_frames": self.zero_padding_frames,
             "fifo_overflow_frames": self.fifo_overflow_frames,
             "resets": self.reference_resets,
+            "degraded": int(
+                self.fifo_underruns > 1000
+                or self.zero_padding_frames > 500000
+                or self.fifo_overflow_frames > 1000000
+            ),
         }
 
     def close(self) -> None:
@@ -442,6 +447,8 @@ class PulseMonitorReferenceClient:
         source_name: str | None = None,
         max_fifo_ms: int = 240,
         latency_msec: int = 30,
+        max_restarts: int = 10,
+        restart_backoff_sec: float = 5.0,
         _popen=None,
         _run=None,
     ) -> None:
@@ -470,6 +477,14 @@ class PulseMonitorReferenceClient:
         self.zero_padding_frames = 0
         self.fifo_overflow_frames = 0
         self.restarts = 0
+        # Restart backoff / upper limit: prevents a pulse monitor reference that
+        # keeps crashing (underrun storms) from restarting in a tight loop and
+        # pounding PulseAudio / the CPU. When restarts exceed max_restarts the
+        # client stops attempting and reports degraded so health can reflect it.
+        self.max_restarts = max(0, int(max_restarts))
+        self.restart_backoff_sec = max(0.0, float(restart_backoff_sec))
+        self._last_restart_time: float = 0.0
+        self.restart_give_up = False
 
     def _detect_source(self) -> str | None:
         if self.source_name:
@@ -505,6 +520,30 @@ class PulseMonitorReferenceClient:
             return None
 
     def _start(self, source: str) -> bool:
+        # Upper limit: stop restarting once max_restarts is exceeded.
+        if self.max_restarts > 0 and self.restarts >= self.max_restarts:
+            if not self.restart_give_up:
+                self.restart_give_up = True
+                log.warning(
+                    "Pulse monitor reference %s gave up restarting after %d restarts "
+                    "(underruns=%d, zero_padding=%d); reporting degraded",
+                    source,
+                    self.restarts,
+                    self.fifo_underruns,
+                    self.zero_padding_frames,
+                )
+            self.active = False
+            return False
+        # Backoff: avoid a tight restart loop when the monitor keeps crashing.
+        now = time.monotonic()
+        if self.restarts > 0 and now - self._last_restart_time < self.restart_backoff_sec:
+            log.debug(
+                "Pulse monitor reference %s restart backoff active (%.1fs remaining)",
+                source,
+                self.restart_backoff_sec - (now - self._last_restart_time),
+            )
+            self.active = False
+            return False
         self.stop()
         cmd = [
             "parecord",
@@ -535,6 +574,7 @@ class PulseMonitorReferenceClient:
         self._thread = thread
         thread.start()
         self.restarts += 1
+        self._last_restart_time = now
         log.info("Attached PulseAudio sink monitor %s for AEC3 reference", source)
         return True
 
@@ -633,6 +673,12 @@ class PulseMonitorReferenceClient:
             "zero_padding_frames": self.zero_padding_frames,
             "fifo_overflow_frames": self.fifo_overflow_frames,
             "restarts": self.restarts,
+            "max_restarts": self.max_restarts,
+            "restart_backoff_sec": self.restart_backoff_sec,
+            "restart_give_up": self.restart_give_up,
+            "degraded": self.restart_give_up
+            or self.fifo_underruns > 1000
+            or self.zero_padding_frames > 500000,
         }
 
 
@@ -656,6 +702,8 @@ class AdaptiveDelayEstimator:
         update_interval_sec: float = 0.5,
         default_delay_ms: int = 150,
         snap_tolerance_ms: int = 30,
+        min_hold_sec: float = 3.0,
+        min_delta_ms: int = 10,
     ) -> None:
         self.sample_rate = sample_rate
         self.frame_ms = frame_ms
@@ -667,15 +715,24 @@ class AdaptiveDelayEstimator:
         self.update_interval_sec = update_interval_sec
         self.default_delay_ms = max(0, min(500, int(default_delay_ms)))
         self.snap_tolerance_ms = snap_tolerance_ms
+        # Hysteresis: suppress jittery delay flips that reset the AEC3 path and
+        # produce clicks/ticks. A new delay is only applied when (a) confidence
+        # and prominence are high enough, (b) the change is large enough to matter,
+        # and (c) the minimum hold time since the last change has elapsed.
+        self.min_hold_sec = max(0.0, float(min_hold_sec))
+        self.min_delta_ms = max(0, int(min_delta_ms))
         self._cap: collections.deque[float] = collections.deque(maxlen=self.history_frames)
         self._ren: collections.deque[float] = collections.deque(maxlen=self.history_frames)
         self._estimates: collections.deque[int] = collections.deque(maxlen=5)
         self._last_update = 0.0
+        self._last_change_time: float = 0.0
         self.current_source = "default"
         self.current_delay_ms = self.default_delay_ms
         self.source_delays: dict[str, int] = {}
         self.last_confidence = 0.0
         self.last_prominence = 0.0
+        self.delay_change_count = 0
+        self.delay_suppressed_count = 0
 
     def set_source(self, source: str) -> None:
         source = (source or "default").strip() or "default"
@@ -687,6 +744,7 @@ class AdaptiveDelayEstimator:
         self._ren.clear()
         self._estimates.clear()
         self._last_update = 0.0
+        self._last_change_time = 0.0
         self.last_confidence = 0.0
         self.last_prominence = 0.0
 
@@ -695,6 +753,7 @@ class AdaptiveDelayEstimator:
         self.current_delay_ms = value
         self.source_delays[self.current_source] = value
         self._estimates.clear()
+        self._last_change_time = 0.0
 
     def _append_rms(self, target: collections.deque[float], pcm: bytes, channels: int) -> None:
         frame_bytes = self.frame_samples * channels * 2
@@ -743,8 +802,22 @@ class AdaptiveDelayEstimator:
         candidate = max(0, min(self.max_lag_frames * self.frame_ms, candidate))
         if candidate == self.current_delay_ms:
             return None
+        # Hysteresis: suppress small/jittery changes. Low confidence/prominence
+        # estimates already returned None above; here we additionally require a
+        # meaningful delta and a minimum hold time so the AEC3 delay does not
+        # flip back and forth every few seconds (which resets the filter and
+        # creates audible clicks/ticks).
+        delta_ms = abs(candidate - self.current_delay_ms)
+        if delta_ms < self.min_delta_ms:
+            self.delay_suppressed_count += 1
+            return None
+        if now - self._last_change_time < self.min_hold_sec:
+            self.delay_suppressed_count += 1
+            return None
         self.current_delay_ms = candidate
         self.source_delays[self.current_source] = candidate
+        self._last_change_time = now
+        self.delay_change_count += 1
         return candidate
 
     def _estimate_lag_ms(self) -> int | None:
@@ -806,6 +879,10 @@ class AdaptiveDelayEstimator:
             "confidence": round(self.last_confidence, 2),
             "prominence": round(self.last_prominence, 2),
             "source_delays": dict(self.source_delays),
+            "delay_change_count": self.delay_change_count,
+            "delay_suppressed_count": self.delay_suppressed_count,
+            "min_hold_sec": self.min_hold_sec,
+            "min_delta_ms": self.min_delta_ms,
         }
 
 
