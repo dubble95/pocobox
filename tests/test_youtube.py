@@ -1520,6 +1520,116 @@ class TestDaemonYouTubeEndpointsAndState(unittest.TestCase):
             released = release_usb_dac_pulseaudio()
             self.assertTrue(released)
 
+    def test_playback_manager_peek_next_does_not_advance(self) -> None:
+        """peek_next returns the upcoming video without mutating the index,
+        and wraps to the first entry at the end of the queue."""
+        items = [{"id": f"vid{i:08d}", "title": f"Song {i}"} for i in range(3)]
+        mgr = YouTubePlaybackManager()
+        mgr.load_queue(items, query="kpop", start_index=0)
+        self.assertEqual(mgr.index, 0)
+
+        # peek_next returns Song 1 but index stays at 0.
+        self.assertEqual(mgr.peek_next()["id"], "vid00000001")
+        self.assertEqual(mgr.index, 0)
+
+        # Advancing consumes the peeked video; peek_next then returns Song 2.
+        mgr.next_video()
+        self.assertEqual(mgr.index, 1)
+        self.assertEqual(mgr.peek_next()["id"], "vid00000002")
+        self.assertEqual(mgr.index, 1)
+
+        # Advance once more to the last entry; peek_next wraps to Song 0.
+        mgr.next_video()
+        self.assertEqual(mgr.index, 2)
+        self.assertEqual(mgr.peek_next()["id"], "vid00000000")
+        self.assertEqual(mgr.index, 2)
+
+        # Empty queue -> None.
+        empty = YouTubePlaybackManager()
+        self.assertIsNone(empty.peek_next())
+
+    def test_youtube_prefetch_endpoint_warms_stream_cache(self) -> None:
+        """POST /youtube/prefetch resolves and caches a stream; a subsequent
+        /youtube/stream for the same id reports cache_hit and zero resolve_ms."""
+        vid = "BqGTb4ZFAS8"
+        payload = {
+            "title": "T",
+            "uploader": "Artist",
+            "duration": 248,
+            "formats": [
+                {"protocol": "https", "url": "audio-url", "ext": "m4a", "acodec": "mp4a.40.2", "vcodec": "none", "abr": 129},
+                {"protocol": "https", "url": "video-url", "ext": "mp4", "acodec": "none", "vcodec": "avc1.4D4015", "height": 720},
+            ],
+        }
+
+        def fake_extract(args, timeout=None, *, skipped_clients=(), capture_client=False):
+            return (json.dumps(payload), "android_sdkless")
+
+        voice_control.youtube._YOUTUBE_MEDIA_CACHE.pop(vid, None)
+        voice_control.youtube._YOUTUBE_BAD_CLIENTS.pop(vid, None)
+        with mock.patch.dict(os.environ, {"YOUTUBE_YTDLP_BINARY": "/fake/yt-dlp"}), \
+             mock.patch("voice_control.youtube.run_youtube_extractor", side_effect=fake_extract):
+            server = VoiceHTTPServer(("127.0.0.1", 0), make_handler(self.ctrl))
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                def post(path, body_dict):
+                    data = json.dumps(body_dict).encode("utf-8")
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{server.server_port}{path}",
+                        data=data,
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    return urllib.request.urlopen(req, timeout=3.0)
+
+                # First prefetch: cache miss, resolves via yt-dlp, populates cache.
+                resp = post("/youtube/prefetch", {"id": vid})
+                body = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(resp.status, 200)
+                self.assertTrue(body["ok"])
+                self.assertFalse(body["cache_hit"])
+                self.assertEqual(body["id"], vid)
+                self.assertEqual(body["duration"], 248)
+                self.assertIn(vid, voice_control.youtube._YOUTUBE_MEDIA_CACHE)
+
+                # Second prefetch: cache hit, resolve_ms == 0, no re-resolve.
+                calls_before = len(voice_control.youtube._YOUTUBE_MEDIA_CACHE)
+                resp = post("/youtube/prefetch", {"id": vid})
+                body = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(body["cache_hit"])
+                self.assertEqual(body["resolve_ms"], 0.0)
+                self.assertEqual(len(voice_control.youtube._YOUTUBE_MEDIA_CACHE), calls_before)
+
+                # /youtube/stream also serves the warmed cache.
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{server.server_port}/youtube/stream",
+                    data=json.dumps({"id": vid}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=3.0) as stream_resp:
+                    stream_body = json.loads(stream_resp.read().decode("utf-8"))
+                self.assertTrue(stream_body["ok"])
+                self.assertTrue(stream_body["cache_hit"])
+                self.assertEqual(stream_body["resolve_ms"], 0.0)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=3.0)
+
+    def test_yt_set_position_duration_zero_does_not_raise(self) -> None:
+        """duration이 0인 곡(종료 시점이 알려지지 않은 경우)에서도 _yt_set_position이
+        예외를 일으키지 않고 now_playing.duration을 0으로 유지한다."""
+        self.ctrl._yt_current_id = None
+        sample_videos = [{"id": "vid1", "title": "Unknown Length", "duration": 0}]
+        self.ctrl.youtube.load_queue(sample_videos, query="kpop", start_index=0)
+        # duration=0 위치 보고를 받아도 클램프되지 않고 예외 없이 처리된다.
+        self.ctrl._yt_set_position(999.0, True)
+        np = self.ctrl._youtube_now_playing()
+        self.assertEqual(np["duration"], 0)
+        self.ctrl.handle_youtube_intent(VoiceIntent(action=IntentAction.STOP_YOUTUBE))
+
 
 if __name__ == "__main__":
     unittest.main()

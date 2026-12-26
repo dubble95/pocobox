@@ -1212,6 +1212,12 @@ class YouTubePlaybackManager:
         self.playing = True
         return self.current_video()
 
+    def peek_next(self) -> dict[str, Any] | None:
+        """Return the next video without advancing the index (for prefetch decisions)."""
+        if not self.queue:
+            return None
+        return self.queue[(self.index + 1) % len(self.queue)]
+
     def prev_video(self) -> dict[str, Any] | None:
         """Go back to previous video in queue."""
         if not self.queue:

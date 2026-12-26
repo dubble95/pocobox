@@ -811,12 +811,74 @@
   // stop 명령을 데몬이 처리할 때까지의 경합을 방지한다.
   let ytCloseLockUntil = 0;
 
+  /* Prefetch / stall-recovery state for gapless YouTube track transitions. */
+  let ytPrefetched = new Set();    // 다음 곡 스트림을 미리 resolve/캐시해 둔 video id
+  let ytPrefetching = new Set();   // 현재 prefetch 중인 video id
+  let ytLastProgressTime = -1;     // 마지막 진행 currentTime
+  let ytLastProgressTs = 0;        // 마지막 진행 시각(monotonic ms)
+  const YT_PREFETCH_AHEAD_SEC = 12;      // 곡 종료 이 전 이만큼 남았을 때 다음 곡 스트림 미리 resolve
+  const YT_PREFETCH_UNKNOWN_DURATION_SEC = 25; // duration이 0(알 수 없는 길이)일 때 이 재생 시간에 prefetch
+  const YT_STALL_NO_PROGRESS_SEC = 10;   // 재생 중인데 이 시간 동안 currentTime이 안 움직이면 멈춤으로 판단
+  const YT_PLAY_RETRY_MAX = 3;
+  const YT_PLAY_RETRY_BASE_MS = 500;
+  const YT_FETCH_TIMEOUT_MS = 20000;
+
   function isYtVideo() {
     return ytVideoMode && !!ytVideoEl;
   }
 
   let ytProgressTimer = null;
   let ytLastProgressSig = "";
+
+  // URL을 주어진 시간 내에 가져오지 못하면 AbortError를 발생시킨다.
+  function fetchWithTimeout(url, opts, ms) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms);
+    const options = Object.assign({ signal: controller.signal }, opts || {});
+    return fetch(url, options).then(
+      (resp) => { clearTimeout(timer); return resp; },
+      (err) => { clearTimeout(timer); throw err; }
+    );
+  }
+
+  // play()가 거부(AbortError 등)되면 지수 백오프로 재시도한다.
+  async function playWithRetry(v) {
+    let lastErr = null;
+    for (let i = 0; i < YT_PLAY_RETRY_MAX; i++) {
+      try {
+        await v.play();
+        return;
+      } catch (err) {
+        lastErr = err;
+        await new Promise((r) => setTimeout(r, YT_PLAY_RETRY_BASE_MS * (i + 1)));
+      }
+    }
+    throw lastErr || new Error("play failed");
+  }
+
+  // 다음 곡의 스트림을 백그라운드로 미리 resolve해 캐시(cur.stream)에 둔다.
+  // startYtCurrent가 캐시 히트(resolve_ms=0)로 즉시 시작할 수 있게 한다.
+  function prefetchYtNext(cur) {
+    if (!ytActive || !cur || ytQueue.length < 2) return;
+    const nextIdx = (ytIndex + 1) % ytQueue.length;
+    const next = ytQueue[nextIdx];
+    if (!next || ytPrefetched.has(next.id) || ytPrefetching.has(next.id)) return;
+    ytPrefetching.add(next.id);
+    fetchYtStreamInfo(next, false).then((info) => {
+      ytPrefetching.delete(next.id);
+      if (!ytActive || ytQueue[nextIdx] !== next) return;
+      if (info) {
+        next.stream = info;
+        ytPrefetched.add(next.id);
+        reportYtMediaIssue(
+          "prefetch-ready",
+          next.id + " client=" + (info.player_client || "default") + " cache=" + (info.cache_hit ? "hit" : "miss")
+        );
+      }
+    }).catch(() => {
+      ytPrefetching.delete(next.id);
+    });
+  }
 
   function reportYtMediaIssue(reason, detail) {
     try {
@@ -897,7 +959,7 @@
         reject(err instanceof Error ? err : new Error("append threw"));
       }
     });
-    return fetch(url, { headers: { "Range": "bytes=0-" } }).then(resp => {
+    return fetchWithTimeout(url, { headers: { "Range": "bytes=0-" } }, YT_FETCH_TIMEOUT_MS).then(resp => {
       if (!resp.ok || !resp.body) throw new Error("media fetch " + resp.status);
       const reader = resp.body.getReader();
       const pumpChunk = (chunk) => {
@@ -997,13 +1059,42 @@
       updating: Boolean((ytSbVideo && ytSbVideo.updating) || (ytSbAudio && ytSbAudio.updating))
     };
     const sig = JSON.stringify(state);
+
+    // Stall watchdog: paused=false but currentTime stops advancing while the
+    // engine claims it should be playing (readyState < HAVE_ENOUGH_DATA). This
+    // covers MSE states where `ended` never fires and buffers keep growing
+    // (e.g. rs=1 with duration=0/unknown). Only the kiosk advances the shared queue.
+    if (IS_KIOSK && ytActive && !v.paused && state.rs < 4) {
+      const nowMs = Date.now();
+      if (Math.abs(v.currentTime - ytLastProgressTime) < 0.05) {
+        if (ytLastProgressTs > 0 && nowMs - ytLastProgressTs >= YT_STALL_NO_PROGRESS_SEC * 1000) {
+          reportYtMediaIssue("stalled-no-progress", sig);
+          ytNext(null, true);
+          return;
+        }
+      } else {
+        ytLastProgressTime = v.currentTime;
+        ytLastProgressTs = nowMs;
+      }
+    }
+
     if (!force && sig === ytLastProgressSig) return;
     ytLastProgressSig = sig;
     reportYtMediaIssue("progress", sig);
-    // Watchdog: some engines never fire `ended` when MSE duration drifts past
-    // the last buffered frame. Advance manually once all pumps are done.
-    // Use the shorter of the audio/video buffers: playback stalls at whichever
-    // track ends first, and only the kiosk may advance the shared queue.
+
+    // Prefetch the next video's stream before the current one ends so the
+    // transition has no resolve gap. Only the kiosk advances the shared queue.
+    if (IS_KIOSK && ytActive && !v.paused && ytQueue.length > 1) {
+      const dur = Number(v.duration || 0);
+      const ct = v.currentTime;
+      const nearEnd = dur > 0
+        ? ct >= Math.max(0, dur - YT_PREFETCH_AHEAD_SEC)
+        : ct >= YT_PREFETCH_UNKNOWN_DURATION_SEC;
+      if (nearEnd) prefetchYtNext(ytQueue[ytIndex]);
+    }
+
+    // Legacy watchdog: all pumps done, readyState still below HAVE_FUTURE_DATA,
+    // and currentTime reached the end of the shorter buffer -> manual advance.
     const trackEnds = [state.vb, state.ab].filter(x => x > 0);
     const bufferEnd = trackEnds.length ? Math.min(...trackEnds) : -1;
     if (IS_KIOSK && !v.paused && !state.updating && state.rs < 3 && bufferEnd > 0
@@ -1064,7 +1155,7 @@
             try { v.currentTime = ytResumeAtSec; } catch (_) {}
             ytResumeAtSec = 0;
           }
-          v.play().catch((err) => reportYtMediaIssue("video-play-rejected", err && (err.name + ": " + err.message)));
+          playWithRetry(v).catch((err) => reportYtMediaIssue("video-play-rejected", err && (err.name + ": " + err.message)));
         };
         const vidParam = "?vid=" + encodeURIComponent(cur.id) + "&kind=";
         const seq = ++ytMediaSeq;

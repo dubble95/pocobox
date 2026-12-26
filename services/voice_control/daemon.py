@@ -79,6 +79,7 @@ from voice_control.tts import (  # noqa: E402
 from voice_control.weather import fetch_morning_briefing_ko, get_default_location  # noqa: E402
 from voice_control.youtube import (  # noqa: E402
     YouTubePlaybackManager,
+    _YOUTUBE_VIDEO_ID_RE,
     evict_youtube_media_cache,
     extract_youtube_url,
     fetch_youtube_autoplay,
@@ -3721,6 +3722,34 @@ def make_handler(controller: VoiceController) -> type[BaseHTTPRequestHandler]:
                     self._send_json(502, {"ok": False, "error": "스트림 정보를 가져올 수 없습니다."})
                     return
                 self._send_json(200, {"ok": True, "id": vid, **media})
+                return
+            if path == "/youtube/prefetch":
+                """Resolve and cache the next video's stream ahead of time so the
+                kiosk can start it with zero resolve gap when the current track ends."""
+                try:
+                    data = json.loads(body.decode("utf-8")) if body else {}
+                except json.JSONDecodeError:
+                    self._send_json(400, {"ok": False, "error": "Invalid JSON"})
+                    return
+                vid = str(data.get("id", "")).strip()
+                if not _YOUTUBE_VIDEO_ID_RE.fullmatch(vid):
+                    self._send_json(400, {"ok": False, "error": "Invalid video id"})
+                    return
+                media = resolve_youtube_media(vid)
+                if not media:
+                    self._send_json(502, {"ok": False, "error": "스트림 정보를 가져올 수 없습니다."})
+                    return
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "id": vid,
+                        "cache_hit": bool(media.get("cache_hit")),
+                        "resolve_ms": media.get("resolve_ms", 0.0),
+                        "duration": media.get("duration", 0),
+                        "player_client": media.get("player_client", "default"),
+                    },
+                )
                 return
 
             if path == "/youtube/debug":
