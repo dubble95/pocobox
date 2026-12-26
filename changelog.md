@@ -9,6 +9,7 @@ PocoBox의 완료된 작업 기록입니다.
 - 개선 후보 조사(소셜 1채널 + 1차 자료): Hacker News(Algolia API) 최근 7일에서 sherpa-onnx·SenseVoice·wake word·on-device ASR·로컬 STT/TTS 관련 신규 화제 0건(Reddit JSON API는 이번에도 403 HTML로 접근 불가). 1차 자료 스윕: sherpa-onnx 안정 릴리스 v2.0.4 유지(v2.0.5 없음 → V22 blocked 조건 변화 없음, todos.md에 부수 확인 기록), llama.cpp 안정 태그 신규 없음(nightly b13712–b13714만, v1.2.0은 12-23 기각 확정), yt-dlp 2026.12.12(기기와 동일), edge-tts 7.4.2, squeezelite HEAD `b02a9ac7`(2026-11-20 이후 무변화). Gemini models 목록에서 `gemini-3.5-flash-lite` 접근성만 재확인(D16 실험 목적).
 - 정례 blocked 재확인 판단(2026-12-26): V22 sherpa-onnx(마지막 확인 2026-12-22)·D14 pmOS v26.12(2026-12-22)·D13 OpenAI fallback(openai_configured=false)은 7일 미경과로 정식 재확인 생략. todos.md 정리: L02는 v1.2.0 기각 확정을 반영해 잔여 범위(신규 안정 릴리스 감시 + LFM3 전제)로 축소·갱신, D16은 3.5 기각 확정을 반영해 3.1 폐지 전 대체 모델 선정 과제로 축소·갱신.
 - 야간 자동화 전체 구간 무음 유지: 시작 시 `/display/state`에서 원래 voice 설정 저장(speaker_volume 70, enable_chime/enable_tts/enable_command_ack false) 후 `POST /dashboard/config`로 speaker_volume 0 등 무음화·확인. D16 실험은 텍스트 전용 API 호출만 포함하며 스피커 출력·재생 트리거가 전혀 없었음. 종료 시 저장된 원래 값(volume 70, chime/TTS/ack false)으로 복원 확인.
+- 실행 종료 시점 관찰(참고): 본 세션 진행 중 별도 세션이 `56306c1 fix(aec3)`(AEC3 지연 지터 틱 억제)을 main에 커밋·기기 배포한 흔적 확인(`/health` ui_version 313→317, 기기 코드에 min_hold_sec 존재, pocobox-voice 재시작). 본 실행은 해당 변경과 무관하며 배포·검증도 해당 세션 귀속으로 본 기록에 포함하지 않음. 원격 리베이스 후 병합된 agents/* worktree·브랜치(automation-schedule-2am-execution) 정리 완료.
 
 ## 2026-12-24
 
