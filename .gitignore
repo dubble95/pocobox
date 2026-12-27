@@ -34,3 +34,5 @@ tests/fixtures/
 # OS metadata
 .DS_Store
 Thumbs.db
+
+AGENT-PROMPT-*.md
